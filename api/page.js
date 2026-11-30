@@ -50,6 +50,8 @@ module.exports = async (req, res) => {
   res.setHeader('Content-Type', type);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  // La page est isolée (origine "null") : sans cet en-tête, ses scripts type="module", ses polices et ses fetch() vers ses propres fichiers sont bloqués.
+  res.setHeader('Access-Control-Allow-Origin', '*');
   if (type.startsWith('text/html')) {
     // La page tourne isolée : elle ne peut pas toucher à la session du site.
     res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads');
