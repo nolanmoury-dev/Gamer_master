@@ -1,5 +1,6 @@
 // Sert les pages web envoyées par l'opérateur : /p/<slug>/...
-// Une page indisponible renvoie une erreur. Variables Vercel : SUPABASE_URL, SUPABASE_ANON_KEY
+// Les fichiers sont stockés dans Upstash. Une page indisponible renvoie une erreur.
+const { cmd, k } = require('../lib/redis');
 
 const TYPES = {
   html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
@@ -22,9 +23,6 @@ function message(res, code, text) {
 }
 
 module.exports = async (req, res) => {
-  const { SUPABASE_URL, SUPABASE_ANON_KEY } = process.env;
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return message(res, 500, 'Configuration manquante');
-
   const slug = String(req.query.slug || '');
   if (!/^[a-z0-9-]{3,60}$/.test(slug)) return message(res, 404, 'Page introuvable');
 
@@ -33,32 +31,19 @@ module.exports = async (req, res) => {
   rel = String(rel || '').replace(/^\/+/, '');
   if (rel.split('/').some((s) => s === '..' || s === '.')) return message(res, 400, 'Chemin refusé');
 
-  // La page existe-t-elle et est-elle disponible ?
-  let link;
+  let link, b64;
   try {
-    const r = await fetch(
-      SUPABASE_URL + '/rest/v1/links?kind=eq.page&slug=eq.' + slug + '&select=available,files&limit=1',
-      { headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY } }
-    );
-    link = (await r.json())[0];
+    const raw = await cmd('HGET', k('links'), slug);
+    link = raw ? JSON.parse(raw) : null;
+    if (!link || link.kind !== 'page') return message(res, 404, 'Page introuvable');
+    if (!link.available) return message(res, 503, 'Cette page est indisponible pour le moment');
+    const files = Array.isArray(link.files) ? link.files : [];
+    if (!rel) rel = files.includes('index.html') ? 'index.html' : (files.find((f) => /\.html?$/i.test(f)) || 'index.html');
+    b64 = await cmd('GET', k('file:' + slug + ':' + rel));
   } catch (e) {
     return message(res, 502, 'Service indisponible');
   }
-  if (!link) return message(res, 404, 'Page introuvable');
-  if (!link.available) return message(res, 503, 'Cette page est indisponible pour le moment');
-
-  const files = Array.isArray(link.files) ? link.files : [];
-  if (!rel) rel = files.includes('index.html') ? 'index.html' : (files.find((f) => /\.html?$/i.test(f)) || 'index.html');
-
-  const url = SUPABASE_URL + '/storage/v1/object/public/pages/' + slug + '/' +
-    rel.split('/').map(encodeURIComponent).join('/');
-  let file;
-  try {
-    file = await fetch(url);
-  } catch (e) {
-    return message(res, 502, 'Fichier injoignable');
-  }
-  if (!file.ok) return message(res, 404, 'Fichier introuvable');
+  if (!b64) return message(res, 404, 'Fichier introuvable');
 
   const ext = (rel.split('.').pop() || '').toLowerCase();
   const type = TYPES[ext] || 'application/octet-stream';
@@ -69,5 +54,5 @@ module.exports = async (req, res) => {
     // La page tourne isolée : elle ne peut pas toucher à la session du site.
     res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads');
   }
-  res.status(200).send(Buffer.from(await file.arrayBuffer()));
+  res.status(200).send(Buffer.from(b64, 'base64'));
 };
