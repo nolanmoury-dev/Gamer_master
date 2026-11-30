@@ -1,7 +1,25 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
+
+/* ====================== serveur (Vercel + Upstash) ====================== */
+const TOKEN_KEY = 'gm_token';
+const getToken = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } };
+function setSession(token) {
+  S.session = token ? { token } : null;
+  try { token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+}
+// Un seul point d'entrée : POST /api { a: "action", ... } -> { ok:true, ... } ou { error, message }
+async function api(a, body = {}) {
+  try {
+    const r = await fetch('/api', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (S.session ? S.session.token : '') },
+      body: JSON.stringify({ a, ...body }),
+    });
+    return await r.json();
+  } catch (e) {
+    return { error: 'network', message: 'Serveur injoignable' };
+  }
+}
 
 /* ====================== textes FR / EN ====================== */
 const T = {
@@ -14,7 +32,6 @@ const T = {
     pseudoRule: 'Pseudo : 3 à 20 caractères (lettres, chiffres, _ ou -).',
     pwShort: 'Mot de passe : 6 caractères minimum.', pwMismatch: 'Les deux mots de passe sont différents.',
     badLogin: 'Pseudo ou mot de passe incorrect.', taken: 'Ce pseudo est déjà pris.',
-    confirmOff: "Inscription bloquée : désactive « Confirm email » dans Supabase (Authentication > Providers > Email).",
     connected: 'Connecté :', logout: 'Déconnexion', backHome: "Retour à l'accueil",
     hello: 'Salut, prêt à jouer ?', helloSub: 'Choisis un jeu, bats le record et passe sur les sites de la communauté.',
     games: 'Les jeux', sites: 'Les sites', pages: 'Pages web',
@@ -40,7 +57,10 @@ const T = {
     forgotNone: "Aucun indice enregistré pour ce pseudo. Si tu as perdu ton mot de passe, contacte l'opérateur.",
     close: 'Fermer',
     opLoginTitle: 'Espace opérateur', opLoginText: 'Entre le mot de passe opérateur.', opLoginGo: 'Entrer',
-    opBadPw: 'Mot de passe incorrect.', opNotOp: "Ce compte n'est pas encore opérateur (voir le README, étape 4).",
+    opBadPw: 'Mot de passe incorrect.', opNotOp: "Ce compte n'est pas opérateur.",
+    opNoConfig: "Le mot de passe opérateur n'est pas configuré (variable OP_PASSWORD dans Vercel).",
+    reserved: "Ce pseudo est réservé à l'opérateur : utilise « Espace opérateur ».",
+    tooMany: "Trop d'essais. Réessaie dans quelques minutes.", netErr: 'Serveur injoignable.',
     opLinkAuth: 'Espace opérateur', playerMode: 'Mode joueur',
     // mode invité
     guestBtn: 'Jouer en invité', guestName: 'Invité', guestTitle: 'Mode invité',
@@ -87,7 +107,6 @@ const T = {
     pseudoRule: 'Username: 3 to 20 characters (letters, digits, _ or -).',
     pwShort: 'Password: 6 characters minimum.', pwMismatch: "The two passwords don't match.",
     badLogin: 'Wrong username or password.', taken: 'This username is already taken.',
-    confirmOff: 'Sign-up blocked: turn off "Confirm email" in Supabase (Authentication > Providers > Email).',
     connected: 'Logged in as', logout: 'Log out', backHome: 'Back to home',
     hello: 'Hi, ready to play?', helloSub: "Pick a game, beat the record and visit the community's sites.",
     games: 'Games', sites: 'Sites', pages: 'Web pages',
@@ -113,7 +132,10 @@ const T = {
     forgotNone: 'No hint saved for this username. If you lost your password, contact the operator.',
     close: 'Close',
     opLoginTitle: 'Operator area', opLoginText: 'Enter the operator password.', opLoginGo: 'Enter',
-    opBadPw: 'Wrong password.', opNotOp: 'This account is not an operator yet (see README, step 4).',
+    opBadPw: 'Wrong password.', opNotOp: 'This account is not an operator.',
+    opNoConfig: 'The operator password is not configured (OP_PASSWORD variable in Vercel).',
+    reserved: 'This username is reserved for the operator: use "Operator area".',
+    tooMany: 'Too many attempts. Try again in a few minutes.', netErr: 'Server unreachable.',
     opLinkAuth: 'Operator area', playerMode: 'Player mode',
     // guest mode
     guestBtn: 'Play as guest', guestName: 'Guest', guestTitle: 'Guest mode',
@@ -142,7 +164,6 @@ const t = (k) => (T[S.lang] && T[S.lang][k]) ?? T.fr[k] ?? k;
 /* ====================== outils ====================== */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
-const pseudoToEmail = (p) => p.toLowerCase() + '@gamermaster.app';
 const OP_PSEUDO = 'Noln_mry'; // pseudo du compte opérateur (aussi son pseudo en mode joueur)
 const isOp = () => S.profile && S.profile.role === 'operator';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -202,17 +223,14 @@ ${lock}
 /* ====================== état et accès ====================== */
 async function refreshStatus() {
   if (S.guest) return; // invité : aucun appel serveur
-  try {
-    const { data: m } = await sb.from('settings').select('value').eq('key', 'maintenance').maybeSingle();
-    S.maintenance = !!(m && m.value && m.value.on);
-  } catch (e) {}
   if (S.session) {
-    try {
-      const { data: p } = await sb.from('profiles').select('*').eq('id', S.session.user.id).maybeSingle();
-      S.profile = p || null;
-      if (p) S.lang = p.lang;
-    } catch (e) {}
+    const me = await api('me');
+    if (!me.error) { S.profile = me.profile; S.lang = me.profile.lang; S.maintenance = !!me.maintenance; return; }
+    if (me.error !== 'auth') return; // serveur injoignable : on garde l'état actuel
+    setSession(null); S.profile = null; // session expirée
   }
+  const st = await api('status');
+  if (!st.error) S.maintenance = !!st.maintenance;
 }
 function gate() {
   if (S.guest) return 'app'; // invité : pas de serveur, pas de maintenance ni de bannissement
@@ -255,7 +273,7 @@ function viewMaintenance() {
 <div style="font-size:15px;color:var(--muted)">by Noln_mry</div>
 ${S.session ? `<div><button class="btn ghost small" data-act="logout">${esc(t('logout'))}</button></div>` : `<div><a href="#/" class="btn ghost small" data-act="oplogin">${esc(t('opLink'))}</a></div>`}
 </div></main>`;
-  every(async () => { await refreshStatus(); if (gate() !== S.gate) route(); }, 20000);
+  every(async () => { await refreshStatus(); if (gate() !== S.gate) route(); }, 60000);
 }
 
 function viewBanned() {
@@ -274,7 +292,7 @@ ${S.profile.ban_reason ? `<span>${esc(t('reason'))} ${esc(S.profile.ban_reason)}
     if (el) el.textContent = remaining(left);
     if (left <= 0) { await refreshStatus(); route(); }
   }, 1000);
-  every(async () => { await refreshStatus(); if (gate() !== 'banned') route(); }, 20000);
+  every(async () => { await refreshStatus(); if (gate() !== 'banned') route(); }, 60000);
 }
 
 /* ====================== connexion ====================== */
@@ -311,19 +329,12 @@ async function doAuth() {
   if (su && pw !== $('#f-pw2').value) return fail(t('pwMismatch'));
   btn.disabled = true; btn.textContent = t('wait');
   try {
-    if (su) {
-      const { data, error } = await sb.auth.signUp({
-        email: pseudoToEmail(pseudo), password: pw,
-        options: { data: { pseudo, lang: S.signupLang } },
-      });
-      if (error) return fail(/registered|exists|database/i.test(error.message) ? t('taken') : t('errPrefix') + error.message);
-      if (!data.session) return fail(t('confirmOff'));
-      S.session = data.session;
-    } else {
-      const { data, error } = await sb.auth.signInWithPassword({ email: pseudoToEmail(pseudo), password: pw });
-      if (error) return fail(t('badLogin'));
-      S.session = data.session;
+    const r = await api(su ? 'signup' : 'login', { pseudo, password: pw, lang: S.signupLang });
+    if (r.error) {
+      const map = { taken: 'taken', badlogin: 'badLogin', reserved: 'reserved', toomany: 'tooMany', pseudo: 'pseudoRule', pwshort: 'pwShort', network: 'netErr' };
+      return fail(map[r.error] ? t(map[r.error]) : t('errPrefix') + (r.message || r.error));
     }
+    setSession(r.token);
     S.guest = false; S.msg = ''; S.mode = 'login';
     await refreshStatus();
     location.hash = '#/';
@@ -359,19 +370,17 @@ const GAME_TAG = { fr: { monster: 'Jeu de camion 3D par niveaux', snake: 'Snake'
 async function loadBests() {
   const out = {};
   if (S.guest) { GAMES.forEach((g) => { out[g.id] = null; }); return out; }
-  await Promise.all(GAMES.map(async (g) => {
-    const { data } = await sb.from('scores').select('pseudo,score').eq('game', g.id).order('score', { ascending: false }).limit(1);
-    out[g.id] = data && data[0] ? data[0] : null;
-  }));
+  const r = await api('bests');
+  GAMES.forEach((g) => { out[g.id] = (r.bests && r.bests[g.id]) || null; });
   return out;
 }
 
 async function viewHome() {
   setTitle('');
   app.innerHTML = topbar() + `<div class="wrap"><div class="hero"><h1>${esc(t('hello'))}</h1><p>${esc(t('helloSub'))}</p></div><p class="empty">…</p></div>`;
-  const [bests, linksRes] = await Promise.all([loadBests(), S.guest ? { data: [] } : sb.from('links').select('*').order('created_at')]);
+  const [bests, linksRes] = await Promise.all([loadBests(), S.guest ? { links: [] } : api('links')]);
   if (S.gate !== 'app' || location.hash.replace(/^#\/?/, '') !== '') return;
-  const links = linksRes.data || [];
+  const links = linksRes.links || [];
   const card = (l, label) => `<div class="card"><div class="head"><h3>${esc(l.name)}</h3><span class="pill ${l.available ? 'ok' : 'off'}">${esc(l.available ? t('available') : t('unavailable'))}</span></div>
 ${l.description ? `<div class="desc">${esc(l.description)}</div>` : ''}
 ${l.available ? `<button class="btn blue block" data-act="open" data-id="${l.id}">${esc(label)}</button>` : `<button class="btn gray block" disabled>${esc(t('unavailable'))}</button>`}</div>`;
@@ -397,17 +406,17 @@ async function openLink(id) {
   if (!l || !l.available) return;
   if (l.kind === 'page') {
     window.open('/p/' + l.slug + '/', '_blank', 'noopener');
-    if (!S.guest) sb.rpc('track_click', { lid: id, is_ok: true });
+    if (!S.guest) api('click', { id, ok: true });
     return;
   }
   window.open(l.url, '_blank', 'noopener,noreferrer'); // ouvert tout de suite (sinon le navigateur bloque)
   if (S.guest) return;
   let ok = false;
   try {
-    const r = await fetch('/api/check?url=' + encodeURIComponent(l.url), { headers: { Authorization: 'Bearer ' + S.session.access_token } });
-    ok = !!(await r.json()).ok;
+    const r = await api('check', { url: l.url });
+    ok = !!r.up;
   } catch (e) { ok = false; }
-  sb.rpc('track_click', { lid: id, is_ok: ok });
+  api('click', { id, ok });
 }
 
 /* ====================== jeux ====================== */
@@ -415,13 +424,13 @@ async function viewGame(id) {
   const g = GAMES.find((x) => x.id === id);
   if (!g) { location.hash = '#/'; return; }
   setTitle(g.name);
-  if (!S.guest) sb.rpc('set_last_game', { g: id });
+  if (!S.guest) api('setlast', { game: id });
 
   // écran de chargement avec astuce de code
   let tip = { lang: 'HTML', title: '', body: 'Dans un paragraphe, pense à la balise <br> pour aller à la ligne.', code: '' };
   try {
-    const { data } = S.guest ? { data: null } : await sb.from('tips').select('*').eq('active', true);
-    if (data && data.length) tip = data[Math.floor(Math.random() * data.length)];
+    const r = S.guest ? {} : await api('tip');
+    if (r.tip) tip = r.tip;
   } catch (e) {}
   app.innerHTML = topbar() + `<div class="loading" id="loading">
 <img src="logo.png" alt="Logo Gamer Master"><h2>Gamer Master</h2><div>${esc(t('loadingGame'))}</div>
@@ -449,15 +458,14 @@ async function viewGame(id) {
     tr: (k) => t('g.' + k),
     best: bests[id],
     guest: S.guest,
-    userId: S.guest ? 'guest' : S.session.user.id,
+    userId: S.guest ? 'guest' : S.profile.id,
     pseudo: S.guest ? t('guestName') : S.profile.pseudo,
-    storageKey: S.guest ? null : 'gm_' + id + '_' + S.session.user.id, // invité : rien n'est gardé
+    storageKey: S.guest ? null : 'gm_' + id + '_' + S.profile.id, // invité : rien n'est gardé
     async submit(score) {
       if (S.guest) return null; // invité : aucun score envoyé
-      const { error } = await sb.rpc('submit_score', { g: id, s: score });
-      if (error) console.warn('score non envoyé', error.message);
-      const { data } = await sb.from('scores').select('pseudo,score').eq('game', id).order('score', { ascending: false }).limit(1);
-      return data && data[0] ? data[0] : null;
+      const r = await api('submit', { game: id, score });
+      if (r.error) console.warn('score non envoyé', r.message || r.error);
+      return r.best || null;
     },
   };
   S.game = mod.mount($('#screen'), ctx);
@@ -465,17 +473,13 @@ async function viewGame(id) {
 
 /* ====================== opérateur ====================== */
 async function loadOp() {
-  const [links, tips, players, clicks, m] = await Promise.all([
-    sb.from('links').select('*').order('created_at'),
-    sb.from('tips').select('*').order('created_at'),
-    sb.from('profiles').select('id,pseudo,lang,role,banned_until,ban_reason,last_game,created_at').order('created_at', { ascending: false }),
-    sb.from('clicks').select('pseudo,ok,created_at,links(name)').order('created_at', { ascending: false }).limit(40),
-    sb.from('settings').select('value').eq('key', 'maintenance').maybeSingle(),
-  ]);
-  S.op = {
-    links: links.data || [], tips: tips.data || [], players: players.data || [], clicks: clicks.data || [],
-    maint: !!(m.data && m.data.value && m.data.value.on),
-  };
+  const r = await api('opdata');
+  if (r.error) {
+    opNote(t('errPrefix') + (r.message || r.error), false);
+    S.op = { links: [], tips: [], players: [], clicks: [], maint: false };
+    return;
+  }
+  S.op = { links: r.links || [], tips: r.tips || [], players: r.players || [], clicks: r.clicks || [], maint: !!r.maint };
 }
 
 function opNote(text, ok) { S.opNote = { text, ok }; }
@@ -568,7 +572,7 @@ async function opRun(fn, okText) {
   }
   await reloadOp();
 }
-function must(res) { if (res && res.error) throw new Error(res.error.message); return res; }
+function must(res) { if (res && res.error) throw new Error(res.message || res.error); return res; }
 
 function relPath(file) {
   let p = file.webkitRelativePath ? file.webkitRelativePath.split('/').slice(1).join('/') : file.name;
@@ -576,13 +580,22 @@ function relPath(file) {
   if (!p || p.split('/').some((s) => s === '..')) throw new Error('nom de fichier refusé : ' + file.name);
   return p;
 }
-async function uploadFiles(slug, fileList, onProgress) {
+function fileToB64(f) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = () => reject(new Error('lecture impossible : ' + f.name));
+    r.readAsDataURL(f);
+  });
+}
+// Envoie les fichiers un par un (650 Ko maximum chacun)
+async function uploadFiles(id, fileList, onProgress) {
   const done = [];
   let i = 0;
   for (const f of fileList) {
     const rel = relPath(f);
-    const { error } = await sb.storage.from('pages').upload(slug + '/' + rel, f, { upsert: true, contentType: f.type || undefined });
-    if (error) throw new Error(rel + ' : ' + error.message + ' (évite accents et caractères spéciaux dans les noms)');
+    const b64 = await fileToB64(f);
+    must(await api('putfile', { id, path: rel, b64 }));
     done.push(rel);
     onProgress && onProgress(++i, fileList.length);
   }
@@ -590,10 +603,10 @@ async function uploadFiles(slug, fileList, onProgress) {
 }
 
 const actions = {
-  logout: async () => { closeModal(); const wasGuest = S.guest; S.guest = false; if (!wasGuest) await sb.auth.signOut(); S.session = null; S.profile = null; S.op = null; S.opLogin = false; S.mode = 'login'; S.msg = ''; location.hash = '#/'; route(); },
+  logout: async () => { closeModal(); const wasGuest = S.guest; S.guest = false; if (!wasGuest && S.session) await api('logout'); setSession(null); S.profile = null; S.op = null; S.opLogin = false; S.mode = 'login'; S.msg = ''; location.hash = '#/'; route(); },
   lang: async () => {
     const l = S.lang === 'fr' ? 'en' : 'fr';
-    if (!S.guest) await sb.rpc('set_lang', { l });
+    if (!S.guest) await api('setlang', { lang: l });
     S.lang = l; if (S.profile) S.profile.lang = l;
     route();
   },
@@ -611,20 +624,16 @@ const actions = {
   open: (el) => openLink(el.dataset.id),
 
   maint: () => opRun(async () => {
-    must(await sb.from('settings').upsert({ key: 'maintenance', value: { on: !S.op.maint } }));
+    must(await api('setmaint', { on: !S.op.maint }));
   }),
   toggleLink: (el) => opRun(async () => {
     const l = S.op.links.find((x) => x.id === el.dataset.id);
-    must(await sb.from('links').update({ available: !l.available }).eq('id', l.id));
+    must(await api('toggle', { id: l.id }));
   }),
   delLink: (el) => {
     if (!confirm(t('confirmDel'))) return;
     return opRun(async () => {
-      const l = S.op.links.find((x) => x.id === el.dataset.id);
-      if (l.kind === 'page' && (l.files || []).length) {
-        await sb.storage.from('pages').remove(l.files.map((f) => l.slug + '/' + f));
-      }
-      must(await sb.from('links').delete().eq('id', l.id));
+      must(await api('dellink', { id: el.dataset.id }));
     });
   },
   pickFiles: () => $('#p-files').click(),
@@ -633,26 +642,23 @@ const actions = {
   delFile: (el) => {
     if (!confirm(t('confirmDel'))) return;
     return opRun(async () => {
-      const l = S.op.links.find((x) => x.id === el.dataset.id);
-      const f = el.dataset.file;
-      await sb.storage.from('pages').remove([l.slug + '/' + f]);
-      must(await sb.from('links').update({ files: (l.files || []).filter((x) => x !== f) }).eq('id', l.id));
+      must(await api('delfile', { id: el.dataset.id, path: el.dataset.file }));
     });
   },
   toggleTip: (el) => opRun(async () => {
     const x = S.op.tips.find((y) => y.id === el.dataset.id);
-    must(await sb.from('tips').update({ active: !x.active }).eq('id', x.id));
+    must(await api('toggletip', { id: x.id }));
   }),
   delTip: (el) => {
     if (!confirm(t('confirmDel'))) return;
-    return opRun(async () => must(await sb.from('tips').delete().eq('id', el.dataset.id)));
+    return opRun(async () => must(await api('deltip', { id: el.dataset.id })));
   },
   ban: (el) => {
     if (!confirm(t('confirmBan'))) return;
     const reason = ($('#reason-' + el.dataset.id) || {}).value || '';
-    return opRun(async () => must(await sb.rpc('ban_user', { uid: el.dataset.id, hours: parseInt(el.dataset.h, 10), reason })));
+    return opRun(async () => must(await api('ban', { id: el.dataset.id, hours: parseInt(el.dataset.h, 10), reason })));
   },
-  unban: (el) => opRun(async () => must(await sb.rpc('unban_user', { uid: el.dataset.id }))),
+  unban: (el) => opRun(async () => must(await api('unban', { id: el.dataset.id }))),
 };
 
 const forms = {
@@ -661,7 +667,7 @@ const forms = {
     const name = $('#s-name').value.trim(), url = $('#s-url').value.trim(), description = $('#s-desc').value.trim();
     if (!name) return flash(t('needName'));
     if (!/^https?:\/\/.+/i.test(url)) return flash(t('needUrl'));
-    return opRun(async () => must(await sb.from('links').insert({ kind: 'site', name, url, description })), t('saved'));
+    return opRun(async () => must(await api('addsite', { name, url, description })), t('saved'));
   },
   addPage: async () => {
     const name = $('#p-name').value.trim(), description = $('#p-desc').value.trim();
@@ -669,16 +675,15 @@ const forms = {
     if (!name) return flash(t('needName'));
     if (!files.length) return flash(t('needFiles'));
     const btn = $('#p-go'); btn.disabled = true;
-    const slug = slugify(name);
     return opRun(async () => {
-      const rels = await uploadFiles(slug, files, (i, n) => { btn.textContent = `${t('uploading')} ${i}/${n}…`; });
-      must(await sb.from('links').insert({ kind: 'page', name, description, slug, files: rels }));
+      const page = must(await api('addpage', { name, description }));
+      await uploadFiles(page.id, files, (i, n) => { btn.textContent = `${t('uploading')} ${i}/${n}…`; });
     }, t('saved'));
   },
   addTip: () => {
     const lang = $('#t-lang').value.trim() || 'HTML', title = $('#t-title').value.trim(), body = $('#t-body').value.trim(), code = $('#t-code').value;
     if (!title || !body) return flash(t('needName'));
-    return opRun(async () => must(await sb.from('tips').insert({ lang, title, body, code })), t('saved'));
+    return opRun(async () => must(await api('addtip', { lang, title, body, code })), t('saved'));
   },
 };
 function flash(text) { opNote(text, false); renderOperator(); window.scrollTo(0, 0); }
@@ -715,8 +720,8 @@ function openHintModal() {
     const h = $('#m-hint', m).value.trim(), a = $('#m-ans', m).value.trim();
     const msg = $('#m-msg', m);
     if (!h || !a) { msg.innerHTML = mErr(t('hintNeed')); return; }
-    const { error } = await sb.rpc('set_hint', { h, a });
-    if (error) { msg.innerHTML = mErr(t('errPrefix') + error.message); return; }
+    const r = await api('sethint', { hint: h, answer: a });
+    if (r.error) { msg.innerHTML = mErr(t('errPrefix') + (r.message || r.error)); return; }
     if (S.profile) { S.profile.hint = h; S.profile.hint_answer = a; }
     closeModal();
   });
@@ -745,13 +750,14 @@ function openForgotModal() {
     const p = $('#m-pseudo', m).value.trim();
     const out = $('#m-out', m);
     if (!/^[A-Za-z0-9_-]{3,20}$/.test(p)) { out.innerHTML = mErr(t('pseudoRule')); return; }
-    const { data, error } = await sb.rpc('get_hint', { p });
-    if (error) { out.innerHTML = mErr(t('errPrefix') + error.message); return; }
+    const r0 = await api('hint', { pseudo: p });
+    if (r0.error) { out.innerHTML = mErr(t('errPrefix') + (r0.message || r0.error)); return; }
+    const data = r0.hint;
     if (!data) { out.innerHTML = mErr(t('forgotNone')); return; }
     out.innerHTML = `<div class="hintbox"><small>${esc(t('hintQ').toUpperCase())}</small><b>${esc(data)}</b><div id="m-ans-box"><button type="button" class="btn ghost small" id="m-show">${esc(t('forgotShow'))}</button></div></div>`;
     $('#m-show', m).onclick = async () => {
-      const r = await sb.rpc('get_hint_answer', { p });
-      $('#m-ans-box', m).innerHTML = r.error || !r.data ? '' : `<span>${esc(t('forgotAnswer'))} <b>${esc(r.data)}</b></span>`;
+      const r = await api('hintanswer', { pseudo: p });
+      $('#m-ans-box', m).innerHTML = r.error || !r.answer ? '' : `<span>${esc(t('forgotAnswer'))} <b>${esc(r.answer)}</b></span>`;
     };
   });
 }
@@ -769,12 +775,15 @@ function openOpModal() {
     const pw = $('#m-oppw', m).value;
     const msg = $('#m-msg', m), btn = $('#m-go', m);
     btn.disabled = true;
-    const { data, error } = await sb.auth.signInWithPassword({ email: pseudoToEmail(OP_PSEUDO), password: pw });
-    if (error) { msg.innerHTML = mErr(t('opBadPw')); btn.disabled = false; return; }
-    S.session = data.session; S.guest = false;
+    const r = await api('oplogin', { password: pw });
+    if (r.error) {
+      const key = r.error === 'toomany' ? 'tooMany' : r.error === 'noconfig' ? 'opNoConfig' : r.error === 'network' ? 'netErr' : 'opBadPw';
+      msg.innerHTML = mErr(t(key)); btn.disabled = false; return;
+    }
+    setSession(r.token); S.guest = false;
     await refreshStatus();
     if (!isOp()) {
-      await sb.auth.signOut(); S.session = null; S.profile = null;
+      setSession(null); S.profile = null;
       msg.innerHTML = mErr(t('opNotOp')); btn.disabled = false; return;
     }
     closeModal();
@@ -806,28 +815,24 @@ app.addEventListener('change', (e) => {
     const id = el.dataset.id;
     const list = [...el.files];
     opRun(async () => {
-      const l = S.op.links.find((x) => x.id === id);
-      const rels = await uploadFiles(l.slug, list);
-      const merged = [...new Set([...(l.files || []), ...rels])];
-      must(await sb.from('links').update({ files: merged }).eq('id', id));
+      await uploadFiles(id, list);
     }, t('saved'));
   }
 });
 
 /* ====================== démarrage ====================== */
 async function boot() {
-  const { data } = await sb.auth.getSession();
-  S.session = data.session;
+  const tok = getToken();
+  S.session = tok ? { token: tok } : null;
   await refreshStatus();
-  sb.auth.onAuthStateChange((ev, sess) => { S.session = sess; });
   window.addEventListener('hashchange', route);
   route();
   setInterval(async () => {
-    if (S.gate === 'app' || S.gate === 'login') {
+    if (!document.hidden && (S.gate === 'app' || S.gate === 'login')) {
       const before = S.gate;
       await refreshStatus();
       if (gate() !== before) route();
     }
-  }, 30000);
+  }, 120000);
 }
 boot();
