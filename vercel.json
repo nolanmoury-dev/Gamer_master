@@ -1,0 +1,8 @@
+{
+  "redirects": [
+    { "source": "/p/:slug", "destination": "/p/:slug/", "permanent": false }
+  ],
+  "rewrites": [
+    { "source": "/p/:slug/:path*", "destination": "/api/page?slug=:slug&path=:path*" }
+  ]
+}
