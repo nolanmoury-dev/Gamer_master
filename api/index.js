@@ -1,42 +1,329 @@
-const c=require('crypto'),U=process.env.SUPABASE_URL+'/rest/v1/',K=process.env.SUPABASE_SERVICE_KEY,S=process.env.SECRET||'dev';
-const db=async(m,t,q='',b)=>{const r=await fetch(U+t+q,{method:m,headers:{apikey:K,...(K.startsWith('eyJ')?{Authorization:'Bearer '+K}:{}),'Content-Type':'application/json',Prefer:'return=representation'},body:b?JSON.stringify(b):undefined}),x=await r.text();if(!r.ok)throw Error(x);return x?JSON.parse(x):[]};
-const sg=s=>c.createHmac('sha256',S).update(s).digest('hex');
-const mk=id=>{const p=id+'.'+(Date.now()+6048e5);return p+'.'+sg(p)};
-const ck=t=>{const[a,b,x]=String(t||'').split('.');return x&&sg(a+'.'+b)===x&&+b>Date.now()?a:null};
-const hs=(p,s=c.randomBytes(16).toString('hex'))=>s+':'+c.scryptSync(p,s,32).toString('hex');
-const same=(p,h)=>{const e=hs(p,h.split(':')[0]);return e.length===h.length&&c.timingSafeEqual(Buffer.from(e),Buffer.from(h))};
-const E=encodeURIComponent,str=(v,n)=>String(v??'').trim().slice(0,n);
-module.exports=async(req,res)=>{try{res.json(await run(req.body||{}))}catch(e){console.error('API',e.message);res.status(500).json({err:'server',why:String(e.message).slice(0,200)})}};
-async function run({a,t,...d}){
-if(a==='tip'){const r=await db('GET','tips','?active=eq.true&lang=eq.'+(d.lang==='en'?'en':'fr'));return{tip:r[Math.random()*r.length|0]||null}}
-if(a==='signup'||a==='login'){const p=str(d.pseudo,20),pw=String(d.pass||'');
- if(a==='signup'){if(!/^[\w.-]{3,20}$/.test(p)||pw.length<6)return{err:'invalid'};
-  if((await db('GET','users','?pseudo=eq.'+E(p)))[0])return{err:'taken'};
-  const u=(await db('POST','users','',{pseudo:p,pass:hs(pw),lang:d.lang==='en'?'en':'fr',role:p===process.env.OPERATOR_PSEUDO?'op':'player'}))[0];return{t:mk(u.id)}}
- const u=(await db('GET','users','?pseudo=eq.'+E(p)))[0];return u&&same(pw,u.pass)?{t:mk(u.id)}:{err:'bad'}}
-const id=ck(t),u=id&&(await db('GET','users','?id=eq.'+E(id)))[0];if(!u)return{err:'auth'};
-const set=Object.fromEntries((await db('GET','settings')).map(r=>[r.k,r.v])),op=u.role==='op';
-if(!op){if(u.banned_until&&new Date(u.banned_until)>new Date())return{banned:{until:u.banned_until,reason:u.ban_reason}};if(set.maintenance==='1')return{maint:1}}
-if(a==='home'){const s=await db('GET','sites','?order=created_at');return{me:{pseudo:u.pseudo,lang:u.lang,role:u.role},set,sites:s.map(({url,...x})=>x),scores:await db('GET','scores')}}
-if(a==='lang'){await db('PATCH','users','?id=eq.'+u.id,{lang:d.lang==='en'?'en':'fr'});return{ok:1}}
-if(a==='played'){await db('PATCH','users','?id=eq.'+u.id,{last_game:str(d.g,40)});return{ok:1}}
-if(a==='click'){const s=(await db('GET','sites','?id=eq.'+E(d.id)))[0];if(!s||!s.available)return{err:'off'};let w=false;
- try{const r=await fetch(s.url,{method:'HEAD',redirect:'follow',signal:AbortSignal.timeout(4000)});w=r.status<400||r.status===405}catch{}
- await db('POST','clicks','',{site_id:s.id,pseudo:u.pseudo,ok:w});return{url:s.url}}
-if(a==='bug'){if(set.demo!=='1')return{err:'nodemo'};const m=str(d.msg,500);if(!m)return{err:'empty'};await db('POST','bugs','',{pseudo:u.pseudo,game:str(d.game,40),msg:m});return{ok:1}}
-if(a==='score'){const s=Math.floor(+d.score),g=str(d.game,30);if(!(s>=0)||!g)return{err:'bad'};const r=(await db('GET','scores','?game=eq.'+E(g)))[0];
- if(!r)await db('POST','scores','',{game:g,pseudo:u.pseudo,score:s});else if(s>r.score)await db('PATCH','scores','?game=eq.'+E(g),{pseudo:u.pseudo,score:s});return{ok:1}}
-if(!op)return{err:'forbidden'};
-const q=E(d.id||''),M={
-op:async()=>({set,sites:await db('GET','sites','?order=created_at'),tips:await db('GET','tips'),users:await db('GET','users','?select=id,pseudo,lang,role,last_game,banned_until&order=created_at.desc'),bugs:await db('GET','bugs','?order=at.desc&limit=50'),clicks:await db('GET','clicks','?select=*,sites(name)&order=at.desc&limit=30')}),
-setting:()=>['maintenance','demo'].includes(d.k)&&db('PATCH','settings','?k=eq.'+d.k,{v:d.v?'1':'0'}),
-site_add:()=>/^https?:\/\//.test(d.url)&&db('POST','sites','',{name:str(d.name,60),url:str(d.url,500),descr:str(d.descr,200),kind:d.kind==='page'?'page':'site'}),
-site_toggle:async()=>{const s=(await db('GET','sites','?id=eq.'+q))[0];if(s)await db('PATCH','sites','?id=eq.'+q,{available:!s.available})},
-site_del:()=>db('DELETE','sites','?id=eq.'+q),
-tip_add:()=>db('POST','tips','',{lang:d.lang==='en'?'en':'fr',title:str(d.title,80),body:str(d.body,600),code:str(d.code,800)}),
-tip_toggle:async()=>{const s=(await db('GET','tips','?id=eq.'+q))[0];if(s)await db('PATCH','tips','?id=eq.'+q,{active:!s.active})},
-tip_del:()=>db('DELETE','tips','?id=eq.'+q),
-ban:()=>db('PATCH','users','?role=neq.op&id=eq.'+q,{banned_until:new Date(Date.now()+(+d.h||1)*36e5).toISOString(),ban_reason:str(d.reason,200)}),
-unban:()=>db('PATCH','users','?id=eq.'+q,{banned_until:null,ban_reason:null}),
-bug_del:()=>db('DELETE','bugs','?id=eq.'+q)};
-if(!M[a])return{err:'?'};const r=await M[a]();return a==='op'?r:{ok:1}}
+// Toute l'API de Gamer Master : comptes, scores, sites, pages, astuces, opérateur.
+// Appelée par le site avec POST /api  { a: "action", ... }
+// Variables Vercel : UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, OP_PASSWORD
+const crypto = require('crypto');
+const { cmd, pipe, k } = require('../lib/redis');
+
+const OP_PSEUDO = 'Noln_mry';
+const GAMES = ['snake', 'monster'];
+const PSEUDO_RE = /^[A-Za-z0-9_-]{3,20}$/;
+const SESSION_TTL = 60 * 60 * 24 * 30;
+const MAX_B64 = 900000; // ~650 Ko par fichier (limite de requête Upstash : 1 Mo)
+const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal|127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?$|\[?f[cd][0-9a-f]{2}:)/i;
+
+class Err extends Error {
+  constructor(code, message, status) { super(message || code); this.code = code; this.status = status || 400; }
+}
+const bad = (code, message, status) => new Err(code, message, status);
+
+/* ---------- outils ---------- */
+const now = () => new Date().toISOString();
+const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
+const getUser = async (id) => { const raw = await cmd('GET', k('user:' + id)); return raw ? JSON.parse(raw) : null; };
+const putUser = (u) => cmd('SET', k('user:' + u.id), JSON.stringify(u));
+
+function pub(u, self) {
+  const o = {
+    id: u.id, pseudo: u.pseudo, lang: u.lang, role: u.role,
+    banned_until: u.bannedUntil ? new Date(u.bannedUntil).toISOString() : null,
+    ban_reason: u.banReason || null, last_game: u.lastGame || null,
+    created_at: new Date(u.createdAt).toISOString(),
+  };
+  if (self) { o.hint = u.hint || ''; o.hint_answer = u.hintAnswer || ''; }
+  return o;
+}
+const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex');
+function checkPw(u, pw) {
+  if (!u || !u.hash) return false;
+  const a = Buffer.from(hashPw(pw, u.salt), 'hex'), b = Buffer.from(u.hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+async function newSession(id) {
+  const token = crypto.randomBytes(32).toString('hex');
+  await cmd('SET', k('sess:' + token), id, 'EX', SESSION_TTL);
+  return token;
+}
+async function authed(req) {
+  const h = req.headers.authorization || '';
+  const token = h.startsWith('Bearer ') ? h.slice(7) : '';
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  const id = await cmd('GET', k('sess:' + token));
+  if (!id) return null;
+  const user = await getUser(id);
+  return user ? { token, user } : null;
+}
+const tooMany = async (key, max) => parseInt((await cmd('GET', k(key))) || '0', 10) >= max;
+async function addFail(key, ttl) { const n = await cmd('INCR', k(key)); if (n === 1) await cmd('EXPIRE', k(key), ttl); }
+async function hitLimit(key, max, ttl) {
+  const n = await cmd('INCR', k(key));
+  if (n === 1) await cmd('EXPIRE', k(key), ttl);
+  if (n > max) throw bad('toomany', "Trop d'essais, réessaie dans quelques minutes.", 429);
+}
+const isMaint = async () => (await cmd('GET', k('maintenance'))) === '1';
+
+function hvals(arr) {
+  if (!arr) return [];
+  if (!Array.isArray(arr)) return Object.values(arr).map((v) => JSON.parse(v));
+  const out = [];
+  for (let i = 1; i < arr.length; i += 2) out.push(JSON.parse(arr[i]));
+  return out;
+}
+const allLinks = async () => hvals(await cmd('HGETALL', k('links'))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+const allTips = async () => hvals(await cmd('HGETALL', k('tips'))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+const getLink = async (id) => { const raw = await cmd('HGET', k('links'), str(id, 80)); return raw ? JSON.parse(raw) : null; };
+const putLink = (l) => cmd('HSET', k('links'), l.id, JSON.stringify(l));
+const getTip = async (id) => { const raw = await cmd('HGET', k('tips'), str(id, 80)); return raw ? JSON.parse(raw) : null; };
+
+function slugify(s) {
+  let r = String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  if (r.length < 3) r = 'page';
+  return r + '-' + crypto.randomBytes(2).toString('hex');
+}
+function cleanPath(p) {
+  const rel = String(p || '').replace(/^\/+/, '');
+  if (!rel || rel.length > 200 || rel.split('/').some((s) => s === '' || s === '.' || s === '..')) throw bad('path', 'Nom de fichier refusé');
+  return rel;
+}
+async function topOf(game) {
+  const r = await cmd('ZRANGE', k('scores:' + game), 0, 0, 'REV', 'WITHSCORES');
+  return r && r.length >= 2 ? { pseudo: r[0], score: Number(r[1]) } : null;
+}
+
+/* ---------- actions publiques ---------- */
+const PUBLIC = {
+  async status() { return { maintenance: await isMaint() }; },
+
+  async signup({ b, ip }) {
+    const pseudo = str(b.pseudo, 20), pw = String(b.password || '');
+    if (!PSEUDO_RE.test(pseudo)) throw bad('pseudo');
+    if (pw.length < 6 || pw.length > 100) throw bad('pwshort');
+    const id = pseudo.toLowerCase();
+    if (id === OP_PSEUDO.toLowerCase()) throw bad('reserved');
+    await hitLimit('rl:signup:' + ip, 10, 3600);
+    const salt = crypto.randomBytes(16).toString('hex');
+    const u = { id, pseudo, lang: b.lang === 'en' ? 'en' : 'fr', role: 'player', salt, hash: hashPw(pw, salt), createdAt: Date.now() };
+    const okSet = await cmd('SET', k('user:' + id), JSON.stringify(u), 'NX');
+    if (!okSet) throw bad('taken');
+    await cmd('SADD', k('users'), id);
+    return { token: await newSession(id), profile: pub(u, true) };
+  },
+
+  async login({ b, ip }) {
+    const pseudo = str(b.pseudo, 20), pw = String(b.password || '');
+    if (!PSEUDO_RE.test(pseudo)) throw bad('badlogin');
+    const id = pseudo.toLowerCase();
+    if (id === OP_PSEUDO.toLowerCase()) throw bad('reserved');
+    if ((await tooMany('fail:ip:' + ip, 20)) || (await tooMany('fail:u:' + id, 8))) throw bad('toomany', "Trop d'essais, réessaie dans quelques minutes.", 429);
+    const u = await getUser(id);
+    if (!u || !checkPw(u, pw)) {
+      await addFail('fail:ip:' + ip, 900); await addFail('fail:u:' + id, 900);
+      throw bad('badlogin');
+    }
+    await cmd('DEL', k('fail:u:' + id));
+    return { token: await newSession(id), profile: pub(u, true) };
+  },
+
+  // Connexion opérateur : seulement le mot de passe (variable OP_PASSWORD dans Vercel)
+  async oplogin({ b, ip }) {
+    const expected = process.env.OP_PASSWORD;
+    if (!expected) throw bad('noconfig', 'OP_PASSWORD manquant dans Vercel', 500);
+    if (await tooMany('fail:op:' + ip, 5)) throw bad('toomany', "Trop d'essais, réessaie dans quelques minutes.", 429);
+    const a = crypto.createHash('sha256').update(String(b.password || '')).digest();
+    const e = crypto.createHash('sha256').update(String(expected)).digest();
+    if (!crypto.timingSafeEqual(a, e)) { await addFail('fail:op:' + ip, 900); throw bad('badpw'); }
+    const id = OP_PSEUDO.toLowerCase();
+    let u = await getUser(id);
+    if (!u) u = { id, pseudo: OP_PSEUDO, lang: 'fr', role: 'operator', createdAt: Date.now() };
+    if (u.role !== 'operator') u.role = 'operator';
+    await putUser(u);
+    await cmd('SADD', k('users'), id);
+    return { token: await newSession(id), profile: pub(u, true) };
+  },
+
+  async hint({ b, ip }) {
+    await hitLimit('rl:hint:' + ip, 30, 600);
+    const u = await getUser(str(b.pseudo, 20).toLowerCase());
+    return { hint: (u && u.hint) || null };
+  },
+  async hintanswer({ b, ip }) {
+    await hitLimit('rl:ans:' + ip, 15, 600);
+    const u = await getUser(str(b.pseudo, 20).toLowerCase());
+    return { answer: (u && u.hintAnswer) || null };
+  },
+};
+
+/* ---------- actions de joueur connecté ---------- */
+const PLAYER = {
+  async me({ me }) { return { profile: pub(me.user, true), maintenance: await isMaint() }; },
+  async logout({ me }) { await cmd('DEL', k('sess:' + me.token)); return {}; },
+  async setlang({ b, me }) { me.user.lang = b.lang === 'en' ? 'en' : 'fr'; await putUser(me.user); return {}; },
+  async sethint({ b, me }) {
+    const h = str(b.hint, 160), a = str(b.answer, 160);
+    if (!h || !a) throw bad('hint', 'indice ou réponse vide');
+    me.user.hint = h; me.user.hintAnswer = a; await putUser(me.user); return {};
+  },
+  async setlast({ b, me }) {
+    if (!GAMES.includes(b.game)) return {};
+    me.user.lastGame = b.game; await putUser(me.user); return {};
+  },
+  async bests() {
+    const res = await pipe(GAMES.map((g) => ['ZRANGE', k('scores:' + g), 0, 0, 'REV', 'WITHSCORES']));
+    const bests = {};
+    GAMES.forEach((g, i) => { const r = res[i]; bests[g] = r && r.length >= 2 ? { pseudo: r[0], score: Number(r[1]) } : null; });
+    return { bests };
+  },
+  async submit({ b, me }) {
+    const u = me.user;
+    if (u.bannedUntil && u.bannedUntil > Date.now()) throw bad('banned', 'banni', 403);
+    const score = Number(b.score);
+    if (!GAMES.includes(b.game)) throw bad('game', 'jeu inconnu');
+    if (!Number.isFinite(score) || score < 0 || score > 100000) throw bad('score', 'score invalide');
+    await cmd('ZADD', k('scores:' + b.game), 'GT', score, u.pseudo);
+    return { best: await topOf(b.game) };
+  },
+  async links() { return { links: await allLinks() }; },
+  async tip() {
+    const act = (await allTips()).filter((t) => t.active);
+    return { tip: act.length ? act[Math.floor(Math.random() * act.length)] : null };
+  },
+  async click({ b, me }) {
+    const l = await getLink(b.id);
+    if (!l) return {};
+    await pipe([
+      ['LPUSH', k('clicks'), JSON.stringify({ pseudo: me.user.pseudo, ok: !!b.ok, created_at: now(), name: l.name })],
+      ['LTRIM', k('clicks'), 0, 199],
+    ]);
+    return {};
+  },
+  // Vérifie qu'un site répond (appelé quand un joueur clique sur un site)
+  async check({ b }) {
+    let target;
+    try { target = new URL(String(b.url || '')); } catch (e) { throw bad('url', 'lien invalide'); }
+    if (!/^https?:$/.test(target.protocol) || PRIVATE_HOST.test(target.hostname)) throw bad('url', 'lien refusé');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7000);
+    try {
+      const r = await fetch(target.href, { method: 'GET', redirect: 'follow', signal: ctrl.signal, headers: { 'User-Agent': 'GamerMasterCheck/1.0' } });
+      try { r.body && r.body.cancel && r.body.cancel(); } catch (e) {}
+      return { up: r.status < 400, status: r.status };
+    } catch (e) {
+      return { up: false, status: 0 };
+    } finally { clearTimeout(timer); }
+  },
+};
+
+/* ---------- actions opérateur ---------- */
+const OP = {
+  async opdata() {
+    const [links, tips, ids, clicksRaw, maint] = await Promise.all([
+      allLinks(), allTips(), cmd('SMEMBERS', k('users')), cmd('LRANGE', k('clicks'), 0, 39), isMaint(),
+    ]);
+    const raws = await pipe((ids || []).map((id) => ['GET', k('user:' + id)]));
+    const players = raws.filter(Boolean).map((r) => pub(JSON.parse(r), false)).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    const clicks = (clicksRaw || []).map((r) => { const c = JSON.parse(r); return { pseudo: c.pseudo, ok: c.ok, created_at: c.created_at, links: { name: c.name } }; });
+    return { links, tips, players, clicks, maint };
+  },
+  async setmaint({ b }) { await cmd('SET', k('maintenance'), b.on ? '1' : '0'); return {}; },
+
+  async addsite({ b }) {
+    const name = str(b.name, 60), url = str(b.url, 500), description = str(b.description, 160);
+    if (!name) throw bad('name', 'Il faut un nom.');
+    if (!/^https?:\/\/.+/i.test(url)) throw bad('url', 'Il faut un lien qui commence par http:// ou https://');
+    await putLink({ id: crypto.randomUUID(), kind: 'site', name, description, url, slug: null, files: [], available: true, created_at: now() });
+    return {};
+  },
+  async addpage({ b }) {
+    const name = str(b.name, 60), description = str(b.description, 160);
+    if (!name) throw bad('name', 'Il faut un nom.');
+    const slug = slugify(name);
+    await putLink({ id: slug, kind: 'page', name, description, url: null, slug, files: [], available: true, created_at: now() });
+    return { id: slug, slug };
+  },
+  async putfile({ b }) {
+    const l = await getLink(b.id);
+    if (!l || l.kind !== 'page') throw bad('link', 'page introuvable');
+    const rel = cleanPath(b.path);
+    const b64 = String(b.b64 || '');
+    if (b64.length > MAX_B64) throw bad('toolarge', rel + ' : fichier trop gros (650 Ko maximum)');
+    if (!/^[A-Za-z0-9+/=]*$/.test(b64)) throw bad('b64', 'fichier invalide');
+    await cmd('SET', k('file:' + l.slug + ':' + rel), b64);
+    if (!l.files.includes(rel)) { l.files.push(rel); await putLink(l); }
+    return {};
+  },
+  async delfile({ b }) {
+    const l = await getLink(b.id);
+    if (!l) throw bad('link', 'introuvable');
+    const rel = cleanPath(b.path);
+    await cmd('DEL', k('file:' + l.slug + ':' + rel));
+    l.files = l.files.filter((f) => f !== rel); await putLink(l);
+    return {};
+  },
+  async toggle({ b }) {
+    const l = await getLink(b.id);
+    if (!l) throw bad('link', 'introuvable');
+    l.available = !l.available; await putLink(l); return {};
+  },
+  async dellink({ b }) {
+    const l = await getLink(b.id);
+    if (!l) return {};
+    const cmds = (l.files || []).map((f) => ['DEL', k('file:' + l.slug + ':' + f)]);
+    cmds.push(['HDEL', k('links'), l.id]);
+    await pipe(cmds);
+    return {};
+  },
+
+  async addtip({ b }) {
+    const title = str(b.title, 80), body = str(b.body, 400);
+    if (!title || !body) throw bad('name', 'Il faut un titre et une astuce.');
+    const id = crypto.randomUUID();
+    await cmd('HSET', k('tips'), id, JSON.stringify({ id, lang: str(b.lang, 20) || 'HTML', title, body, code: String(b.code || '').slice(0, 400), active: true, created_at: now() }));
+    return {};
+  },
+  async toggletip({ b }) {
+    const t = await getTip(b.id);
+    if (!t) throw bad('tip', 'introuvable');
+    t.active = !t.active; await cmd('HSET', k('tips'), t.id, JSON.stringify(t)); return {};
+  },
+  async deltip({ b }) { await cmd('HDEL', k('tips'), str(b.id, 80)); return {}; },
+
+  async ban({ b, me }) {
+    const id = str(b.id, 20).toLowerCase();
+    if (id === me.user.id) throw bad('self', 'tu ne peux pas te bannir');
+    const u = await getUser(id);
+    if (!u) throw bad('user', 'joueur introuvable');
+    const hours = Math.max(1, Math.min(8760, parseInt(b.hours, 10) || 1));
+    u.bannedUntil = Date.now() + hours * 3600 * 1000;
+    u.banReason = str(b.reason, 120) || null;
+    await putUser(u); return {};
+  },
+  async unban({ b }) {
+    const u = await getUser(str(b.id, 20).toLowerCase());
+    if (!u) throw bad('user', 'joueur introuvable');
+    u.bannedUntil = null; u.banReason = null; await putUser(u); return {};
+  },
+};
+
+/* ---------- entrée ---------- */
+module.exports = async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
+  let b = req.body;
+  if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) { b = {}; } }
+  b = b && typeof b === 'object' ? b : {};
+  const a = String(b.a || '');
+  const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'x';
+  try {
+    const own = (o) => Object.prototype.hasOwnProperty.call(o, a);
+    if (own(PUBLIC)) return res.status(200).json({ ok: true, ...(await PUBLIC[a]({ b, ip, req })) });
+    const fn = own(PLAYER) ? PLAYER[a] : own(OP) ? OP[a] : null;
+    if (!fn) throw bad('action', 'action inconnue');
+    const me = await authed(req);
+    if (!me) throw bad('auth', 'Connexion requise', 401);
+    if (own(OP) && me.user.role !== 'operator') throw bad('forbidden', 'interdit', 403);
+    return res.status(200).json({ ok: true, ...(await fn({ b, ip, req, me })) });
+  } catch (e) {
+    if (e instanceof Err) return res.status(e.status).json({ error: e.code, message: e.message });
+    console.error(e);
+    return res.status(500).json({ error: 'server', message: 'Erreur du serveur' });
+  }
+};
