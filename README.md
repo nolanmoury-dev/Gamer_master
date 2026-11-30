@@ -53,6 +53,11 @@ Pour monter dans Google : un nom de domaine à toi (≈10 €/an, Vercel → Dom
 - Attention : l'indice et la réponse sont visibles par quiconque connaît le pseudo. Dis aux joueurs de ne jamais y mettre leur mot de passe tel quel.
 - Si tu as déjà installé la base, relance `supabase.sql` en entier (sans danger) pour ajouter cette fonction.
 
+## Mode invité
+- Sur la page de connexion, **Jouer en invité** : pas de compte, pas de pseudo. Une fenêtre prévient que la progression n'est pas sauvegardée.
+- En invité : aucun score envoyé, pas de classement, pas de niveau gardé dans Monster Climb (tout est perdu en rechargeant la page), pas d'astuces, et la langue ne se mémorise pas.
+- En invité, le site ne fait **aucun appel à Supabase ni à aucun serveur** : les jeux tournent dans le navigateur. Les sites et pages web sont masqués, et la maintenance ne s'applique pas à l'invité. Si Supabase est en pause, l'invité peut quand même jouer (avant de cliquer sur « Jouer en invité », la page de connexion s'affiche normalement).
+
 ## Ce que fait l'opérateur
 - **Sites** : ajouter, rendre dispo/indispo, **supprimer**. Chaque clic est noté (qui, quand, le site répond ou non).
 - **Pages web** : envoyer des fichiers ou un dossier entier, description courte, dispo/indispo, **supprimer un fichier** (croix) ou toute la page. Elles s'ouvrent sur `/p/nom-de-la-page/`.
