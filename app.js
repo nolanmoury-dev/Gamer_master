@@ -42,6 +42,13 @@ const T = {
     opLoginTitle: 'Espace opérateur', opLoginText: 'Entre le mot de passe opérateur.', opLoginGo: 'Entrer',
     opBadPw: 'Mot de passe incorrect.', opNotOp: "Ce compte n'est pas encore opérateur (voir le README, étape 4).",
     opLinkAuth: 'Espace opérateur', playerMode: 'Mode joueur',
+    // mode invité
+    guestBtn: 'Jouer en invité', guestName: 'Invité', guestTitle: 'Mode invité',
+    guestWarn: "Attention : en mode invité, ta progression n'est pas sauvegardée et ton score ne va pas dans le classement. Si tu recharges ou fermes la page, tout est perdu. Aucun compte ni serveur n'est utilisé pour jouer.",
+    guestBar: "Mode invité : progression non sauvegardée, score absent du classement.",
+    guestGo: 'Compris, jouer', guestCreate: 'Créer un compte', guestLeave: 'Créer un compte / Se connecter',
+    guestNoSites: 'Les sites et les pages web demandent un compte (le mode invité ne se connecte à aucun serveur).',
+
 
     'g.pause': 'Pause', 'g.resume': 'Reprendre', 'g.restart': 'Rejouer', 'g.score': 'Score', 'g.record': 'Record',
     'g.gameover': 'Perdu !', 'g.newrecord': 'Nouveau record !', 'g.start': 'Appuie pour commencer',
@@ -108,6 +115,13 @@ const T = {
     opLoginTitle: 'Operator area', opLoginText: 'Enter the operator password.', opLoginGo: 'Enter',
     opBadPw: 'Wrong password.', opNotOp: 'This account is not an operator yet (see README, step 4).',
     opLinkAuth: 'Operator area', playerMode: 'Player mode',
+    // guest mode
+    guestBtn: 'Play as guest', guestName: 'Guest', guestTitle: 'Guest mode',
+    guestWarn: "Warning: in guest mode your progress is not saved and your score is not added to the leaderboard. If you reload or close the page, everything is lost. No account or server is used to play.",
+    guestBar: 'Guest mode: progress not saved, score not on the leaderboard.',
+    guestGo: 'Got it, play', guestCreate: 'Create an account', guestLeave: 'Create an account / Log in',
+    guestNoSites: 'Sites and web pages need an account (guest mode does not connect to any server).',
+
 
     'g.pause': 'Pause', 'g.resume': 'Resume', 'g.restart': 'Play again', 'g.score': 'Score', 'g.record': 'Record',
     'g.gameover': 'Game over!', 'g.newrecord': 'New record!', 'g.start': 'Tap to start',
@@ -121,7 +135,7 @@ const T = {
 const urlLang = () => (navigator.language || 'fr').toLowerCase().startsWith('en') ? 'en' : 'fr';
 const S = {
   session: null, profile: null, maintenance: false, lang: urlLang(), mode: 'login', signupLang: urlLang(),
-  opLogin: false, gate: null, timers: [], game: null, op: null, msg: '',
+  opLogin: false, guest: false, gate: null, timers: [], game: null, op: null, msg: '',
 };
 const t = (k) => (T[S.lang] && T[S.lang][k]) ?? T.fr[k] ?? k;
 
@@ -187,6 +201,7 @@ ${lock}
 
 /* ====================== état et accès ====================== */
 async function refreshStatus() {
+  if (S.guest) return; // invité : aucun appel serveur
   try {
     const { data: m } = await sb.from('settings').select('value').eq('key', 'maintenance').maybeSingle();
     S.maintenance = !!(m && m.value && m.value.on);
@@ -200,11 +215,12 @@ async function refreshStatus() {
   }
 }
 function gate() {
+  if (S.guest) return 'app'; // invité : pas de serveur, pas de maintenance ni de bannissement
   const p = S.profile;
   if (S.session && p && p.banned_until && new Date(p.banned_until) > new Date()) return 'banned';
   const op = p && p.role === 'operator';
   if (S.maintenance && !op) return (S.session || !S.opLogin) ? 'maintenance' : 'login';
-  if (!S.session) return 'login';
+  if (!S.session && !S.guest) return 'login';
   if (!p) return 'noprofile';
   return 'app';
 }
@@ -279,6 +295,7 @@ ${su ? `<div class="field"><label for="f-pw2">${esc(t('confirm'))}</label><input
 <button type="button" data-act="signlang" data-l="fr" class="${S.signupLang === 'fr' ? 'on' : ''}">Français</button>
 <button type="button" data-act="signlang" data-l="en" class="${S.signupLang === 'en' ? 'on' : ''}">English</button></div></div>` : ''}
 <button class="btn green big block" type="submit" id="f-go">${esc(su ? t('createBtn') : t('loginBtn'))}</button>
+<button type="button" class="btn ghost big block" style="margin-top:10px" data-act="guest">${esc(t('guestBtn'))}</button>
 <div class="fine">${esc(t('noemail'))}</div>
 <div class="fine">${su ? '' : `<a href="#/" data-act="forgot">${esc(t('forgot'))}</a> · `}<a href="#/" data-act="oplogin">${esc(t('opLinkAuth'))}</a></div></form></main>`;
 }
@@ -307,7 +324,7 @@ async function doAuth() {
       if (error) return fail(t('badLogin'));
       S.session = data.session;
     }
-    S.msg = ''; S.mode = 'login';
+    S.guest = false; S.msg = ''; S.mode = 'login';
     await refreshStatus();
     location.hash = '#/';
     route();
@@ -321,10 +338,10 @@ async function doAuth() {
 function topbar() {
   const p = S.profile;
   return `<header class="topbar"><a class="brand" href="#/"><img src="logo.png" alt=""><span>Gamer Master</span></a>
-<nav class="nav"><span class="me">${esc(t('connected'))} <b>${esc(p.pseudo)}</b>${isOp() ? ' <span class="pill op">Opérateur</span>' : ''}</span>
+<nav class="nav"><span class="me">${esc(t('connected'))} <b>${esc(S.guest ? t('guestName') : p.pseudo)}</b>${S.guest ? ' <span class="pill off">' + esc(t('guestTitle')) + '</span>' : ''}${isOp() ? ' <span class="pill op">Opérateur</span>' : ''}</span>
 <button class="btn ghost small" data-act="lang">${S.lang === 'fr' ? 'English' : 'Français'}</button>
 ${isOp() ? (/^#\/?operator$/.test(location.hash) ? `<a class="btn small green" href="#/">${esc(t('playerMode'))}</a>` : `<a class="btn small" href="#/operator">${esc(t('op.space'))}</a>`) : ''}
-<button class="btn ghost small" data-act="logout">${esc(t('logout'))}</button></nav></header>`;
+<button class="btn ghost small" data-act="logout">${esc(S.guest ? t('guestLeave') : t('logout'))}</button></nav></header>${S.guest ? `<div class="guestbar">${esc(t('guestBar'))}</div>` : ''}`;
 }
 const footer = () => `<footer class="wrap footer"><div>Gamer Master</div><div>by Noln_mry</div></footer>`;
 
@@ -341,6 +358,7 @@ const GAME_TAG = { fr: { monster: 'Jeu de camion 3D par niveaux', snake: 'Snake'
 
 async function loadBests() {
   const out = {};
+  if (S.guest) { GAMES.forEach((g) => { out[g.id] = null; }); return out; }
   await Promise.all(GAMES.map(async (g) => {
     const { data } = await sb.from('scores').select('pseudo,score').eq('game', g.id).order('score', { ascending: false }).limit(1);
     out[g.id] = data && data[0] ? data[0] : null;
@@ -351,7 +369,7 @@ async function loadBests() {
 async function viewHome() {
   setTitle('');
   app.innerHTML = topbar() + `<div class="wrap"><div class="hero"><h1>${esc(t('hello'))}</h1><p>${esc(t('helloSub'))}</p></div><p class="empty">…</p></div>`;
-  const [bests, linksRes] = await Promise.all([loadBests(), sb.from('links').select('*').order('created_at')]);
+  const [bests, linksRes] = await Promise.all([loadBests(), S.guest ? { data: [] } : sb.from('links').select('*').order('created_at')]);
   if (S.gate !== 'app' || location.hash.replace(/^#\/?/, '') !== '') return;
   const links = linksRes.data || [];
   const card = (l, label) => `<div class="card"><div class="head"><h3>${esc(l.name)}</h3><span class="pill ${l.available ? 'ok' : 'off'}">${esc(l.available ? t('available') : t('unavailable'))}</span></div>
@@ -368,8 +386,8 @@ ${GAMES.map((g) => { const b = bests[g.id]; return `<div class="card">
 <div class="best"><small>${esc(t('bestPlayer'))}</small><div>${b ? `<b>${esc(b.pseudo)}</b><span>${esc(g.fmt(b.score))}</span>` : `<b style="font-weight:500;color:var(--muted)">${esc(t('noBest'))}</b>`}</div></div>
 <a class="btn green big block" href="#/play/${g.id}">${esc(t('play'))}</a></div>`; }).join('')}
 </div></section>
-<section class="block" id="sites"><h2>${esc(t('sites'))}</h2>${sites.length ? `<div class="grid">${sites.map((l) => card(l, t('openSite'))).join('')}</div>` : `<p class="empty">${esc(t('noSites'))}</p>`}</section>
-<section class="block" id="pages"><h2>${esc(t('pages'))}</h2>${pages.length ? `<div class="grid">${pages.map((l) => card(l, t('openPage'))).join('')}</div>` : `<p class="empty">${esc(t('noPages'))}</p>`}</section>
+${S.guest ? `<section class="block"><p class="empty">${esc(t('guestNoSites'))}</p></section>` : `<section class="block" id="sites"><h2>${esc(t('sites'))}</h2>${sites.length ? `<div class="grid">${sites.map((l) => card(l, t('openSite'))).join('')}</div>` : `<p class="empty">${esc(t('noSites'))}</p>`}</section>
+<section class="block" id="pages"><h2>${esc(t('pages'))}</h2>${pages.length ? `<div class="grid">${pages.map((l) => card(l, t('openPage'))).join('')}</div>` : `<p class="empty">${esc(t('noPages'))}</p>`}</section>`}
 ${footer()}</div>`;
   S.links = links;
 }
@@ -379,10 +397,11 @@ async function openLink(id) {
   if (!l || !l.available) return;
   if (l.kind === 'page') {
     window.open('/p/' + l.slug + '/', '_blank', 'noopener');
-    sb.rpc('track_click', { lid: id, is_ok: true });
+    if (!S.guest) sb.rpc('track_click', { lid: id, is_ok: true });
     return;
   }
   window.open(l.url, '_blank', 'noopener,noreferrer'); // ouvert tout de suite (sinon le navigateur bloque)
+  if (S.guest) return;
   let ok = false;
   try {
     const r = await fetch('/api/check?url=' + encodeURIComponent(l.url), { headers: { Authorization: 'Bearer ' + S.session.access_token } });
@@ -396,12 +415,12 @@ async function viewGame(id) {
   const g = GAMES.find((x) => x.id === id);
   if (!g) { location.hash = '#/'; return; }
   setTitle(g.name);
-  sb.rpc('set_last_game', { g: id });
+  if (!S.guest) sb.rpc('set_last_game', { g: id });
 
   // écran de chargement avec astuce de code
   let tip = { lang: 'HTML', title: '', body: 'Dans un paragraphe, pense à la balise <br> pour aller à la ligne.', code: '' };
   try {
-    const { data } = await sb.from('tips').select('*').eq('active', true);
+    const { data } = S.guest ? { data: null } : await sb.from('tips').select('*').eq('active', true);
     if (data && data.length) tip = data[Math.floor(Math.random() * data.length)];
   } catch (e) {}
   app.innerHTML = topbar() + `<div class="loading" id="loading">
@@ -429,10 +448,12 @@ async function viewGame(id) {
   const ctx = {
     tr: (k) => t('g.' + k),
     best: bests[id],
-    userId: S.session.user.id,
-    pseudo: S.profile.pseudo,
-    storageKey: 'gm_' + id + '_' + S.session.user.id,
+    guest: S.guest,
+    userId: S.guest ? 'guest' : S.session.user.id,
+    pseudo: S.guest ? t('guestName') : S.profile.pseudo,
+    storageKey: S.guest ? null : 'gm_' + id + '_' + S.session.user.id, // invité : rien n'est gardé
     async submit(score) {
+      if (S.guest) return null; // invité : aucun score envoyé
       const { error } = await sb.rpc('submit_score', { g: id, s: score });
       if (error) console.warn('score non envoyé', error.message);
       const { data } = await sb.from('scores').select('pseudo,score').eq('game', id).order('score', { ascending: false }).limit(1);
@@ -569,10 +590,10 @@ async function uploadFiles(slug, fileList, onProgress) {
 }
 
 const actions = {
-  logout: async () => { closeModal(); await sb.auth.signOut(); S.session = null; S.profile = null; S.op = null; S.opLogin = false; S.mode = 'login'; S.msg = ''; location.hash = '#/'; route(); },
+  logout: async () => { closeModal(); const wasGuest = S.guest; S.guest = false; if (!wasGuest) await sb.auth.signOut(); S.session = null; S.profile = null; S.op = null; S.opLogin = false; S.mode = 'login'; S.msg = ''; location.hash = '#/'; route(); },
   lang: async () => {
     const l = S.lang === 'fr' ? 'en' : 'fr';
-    await sb.rpc('set_lang', { l });
+    if (!S.guest) await sb.rpc('set_lang', { l });
     S.lang = l; if (S.profile) S.profile.lang = l;
     route();
   },
@@ -580,6 +601,13 @@ const actions = {
   signlang: (el) => { S.signupLang = el.dataset.l; S.lang = el.dataset.l; S.msg = ''; setLangAttr(); const p = $('#f-pseudo').value; viewAuth(); $('#f-pseudo').value = p; },
   oplogin: (el, e) => { e.preventDefault(); openOpModal(); },
   forgot: (el, e) => { e.preventDefault(); openForgotModal(); },
+  guest: () => {
+    S.guest = true; S.session = null; S.msg = '';
+    S.profile = { id: 'guest', pseudo: 'Invité', role: 'player', lang: S.lang };
+    location.hash = '#/';
+    route();
+    if (gate() === 'app') openGuestModal();
+  },
   open: (el) => openLink(el.dataset.id),
 
   maint: () => opRun(async () => {
@@ -694,6 +722,14 @@ function openHintModal() {
   });
 }
 
+// Avertissement affiché en entrant en mode invité
+function openGuestModal() {
+  const m = openModal(`<h2>${esc(t('guestTitle'))}</h2><p class="mtext">${esc(t('guestWarn'))}</p>
+<div class="mbtns"><button class="btn green" id="m-ok">${esc(t('guestGo'))}</button><button class="btn ghost" id="m-create">${esc(t('guestCreate'))}</button></div>`);
+  $('#m-ok', m).onclick = closeModal;
+  $('#m-create', m).onclick = () => { closeModal(); actions.logout(); };
+}
+
 // "Mot de passe oublié ?" : on tape son pseudo, on voit son indice, puis sa réponse
 function openForgotModal() {
   const m = openModal(`<h2>${esc(t('forgotTitle'))}</h2><p class="mtext">${esc(t('forgotText'))}</p>
@@ -735,7 +771,7 @@ function openOpModal() {
     btn.disabled = true;
     const { data, error } = await sb.auth.signInWithPassword({ email: pseudoToEmail(OP_PSEUDO), password: pw });
     if (error) { msg.innerHTML = mErr(t('opBadPw')); btn.disabled = false; return; }
-    S.session = data.session;
+    S.session = data.session; S.guest = false;
     await refreshStatus();
     if (!isOp()) {
       await sb.auth.signOut(); S.session = null; S.profile = null;
