@@ -74,6 +74,40 @@ const getLink = async (id) => { const raw = await cmd('HGET', k('links'), str(id
 const putLink = (l) => cmd('HSET', k('links'), l.id, JSON.stringify(l));
 const getTip = async (id) => { const raw = await cmd('HGET', k('tips'), str(id, 80)); return raw ? JSON.parse(raw) : null; };
 
+/* ---------- créations (envois des joueurs + programmes de l'opérateur) ---------- */
+const CREA_TYPES = ['python', 'html', 'site'];
+const MAX_CODE = 100000; // caractères de code par création
+const getSub = async (id) => { const raw = await cmd('HGET', k('subs'), str(id, 80)); return raw ? JSON.parse(raw) : null; };
+const putSub = (s) => cmd('HSET', k('subs'), s.id, JSON.stringify(s));
+const allSubs = async () => hvals(await cmd('HGETALL', k('subs'))).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+const delSub = (id) => pipe([['HDEL', k('subs'), id], ['DEL', k('subcode:' + id)]]);
+const subMeta = (s) => ({
+  id: s.id, type: s.type, name: s.name, description: s.description, url: s.url || null,
+  creator: s.creator, status: s.status, official: !!s.official, note: s.note || null, created_at: s.created_at,
+});
+function cleanSub(b, onlyType) {
+  const type = str(b.type, 10);
+  if (!CREA_TYPES.includes(type) || (onlyType && type !== onlyType)) throw bad('type', 'Type inconnu');
+  const name = str(b.name, 60), description = str(b.description, 160);
+  if (!name) throw bad('name', 'Il faut un nom.');
+  if (type === 'site') {
+    const url = str(b.url, 500);
+    let t;
+    try { t = new URL(url); } catch (e) { throw bad('url', 'Il faut un lien qui commence par http:// ou https://'); }
+    if (!/^https?:$/.test(t.protocol) || PRIVATE_HOST.test(t.hostname)) throw bad('url', 'Lien refusé');
+    return { type, name, description, url, code: '' };
+  }
+  const code = String(b.code || '');
+  if (!code.trim()) throw bad('code', 'Le code est vide.');
+  if (code.length > MAX_CODE) throw bad('toolarge', 'Code trop long (100 000 caractères maximum).');
+  return { type, name, description, url: null, code };
+}
+const pairs = (r) => {
+  if (!r) return [];
+  if (Array.isArray(r)) { const o = []; for (let i = 0; i + 1 < r.length; i += 2) o.push([r[i], Number(r[i + 1])]); return o; }
+  return Object.entries(r).map(([a, c]) => [a, Number(c)]);
+};
+
 function slugify(s) {
   let r = String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   if (r.length < 3) r = 'page';
@@ -164,7 +198,9 @@ const PLAYER = {
   },
   async setlast({ b, me }) {
     if (!GAMES.includes(b.game)) return {};
-    me.user.lastGame = b.game; await putUser(me.user); return {};
+    me.user.lastGame = b.game; await putUser(me.user);
+    await cmd('HINCRBY', k('uplayed:' + me.user.id), b.game, 1);
+    return {};
   },
   async bests() {
     const res = await pipe(GAMES.map((g) => ['ZRANGE', k('scores:' + g), 0, 0, 'REV', 'WITHSCORES']));
@@ -182,6 +218,63 @@ const PLAYER = {
     return { best: await topOf(b.game) };
   },
   async links() { return { links: await allLinks() }; },
+
+  // Profil : parties, meilleurs scores, clics
+  async myprofile({ me }) {
+    const u = me.user;
+    const res = await pipe([
+      ...GAMES.map((g) => ['ZSCORE', k('scores:' + g), u.pseudo]),
+      ['HGETALL', k('uplayed:' + u.id)],
+      ['HGETALL', k('uclicks:' + u.id)],
+    ]);
+    const played = Object.fromEntries(pairs(res[GAMES.length]));
+    const games = GAMES.map((g, i) => ({
+      game: g, played: played[g] || 0,
+      best: res[i] == null ? null : Number(res[i]),
+      last: u.lastGame === g,
+    }));
+    const clicks = pairs(res[GAMES.length + 1]).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 30);
+    return { games, clicks };
+  },
+
+  // Créations : liste publique, détail, envois du joueur
+  async creations() {
+    return { creations: (await allSubs()).filter((s) => s.status === 'accepted').map(subMeta) };
+  },
+  async creation({ b, me }) {
+    const s = await getSub(b.id);
+    if (!s) throw bad('sub', 'introuvable', 404);
+    const mine = s.creator_id === me.user.id;
+    if (s.status !== 'accepted' && !mine && me.user.role !== 'operator') throw bad('forbidden', 'interdit', 403);
+    const code = s.type === 'site' ? '' : (await cmd('GET', k('subcode:' + s.id))) || '';
+    return { creation: subMeta(s), code };
+  },
+  async mysubs({ me }) {
+    return { subs: (await allSubs()).filter((s) => s.creator_id === me.user.id).map(subMeta) };
+  },
+  async submitcreation({ b, me }) {
+    const u = me.user;
+    if (u.bannedUntil && u.bannedUntil > Date.now()) throw bad('banned', 'banni', 403);
+    await hitLimit('rl:sub:' + u.id, 10, 3600);
+    const c = cleanSub(b);
+    const mine = (await allSubs()).filter((s) => s.creator_id === u.id && s.status === 'pending');
+    if (mine.length >= 5) throw bad('pending', 'Tu as déjà 5 envois en attente. Patiente le temps que l\'opérateur les regarde.');
+    const id = crypto.randomUUID();
+    await pipe([
+      ['HSET', k('subs'), id, JSON.stringify({
+        id, type: c.type, name: c.name, description: c.description, url: c.url,
+        creator: u.pseudo, creator_id: u.id, status: 'pending', official: false, created_at: now(),
+      })],
+      ...(c.type === 'site' ? [] : [['SET', k('subcode:' + id), c.code]]),
+    ]);
+    return { id };
+  },
+  async delmysub({ b, me }) {
+    const s = await getSub(b.id);
+    if (!s || s.creator_id !== me.user.id) throw bad('sub', 'introuvable', 404);
+    await delSub(s.id);
+    return {};
+  },
   async tip() {
     const act = (await allTips()).filter((t) => t.active);
     return { tip: act.length ? act[Math.floor(Math.random() * act.length)] : null };
@@ -192,6 +285,7 @@ const PLAYER = {
     await pipe([
       ['LPUSH', k('clicks'), JSON.stringify({ pseudo: me.user.pseudo, ok: !!b.ok, created_at: now(), name: l.name })],
       ['LTRIM', k('clicks'), 0, 199],
+      ['HINCRBY', k('uclicks:' + me.user.id), l.name, 1],
     ]);
     return {};
   },
@@ -285,6 +379,36 @@ const OP = {
     t.active = !t.active; await cmd('HSET', k('tips'), t.id, JSON.stringify(t)); return {};
   },
   async deltip({ b }) { await cmd('HDEL', k('tips'), str(b.id, 80)); return {}; },
+
+  // Créations : tout voir, accepter / refuser / retirer, créer un programme Python
+  async opsubs() { return { subs: (await allSubs()).map(subMeta) }; },
+  async acceptsub({ b }) {
+    const s = await getSub(b.id);
+    if (!s) throw bad('sub', 'introuvable');
+    s.status = 'accepted'; s.note = null; s.reviewed_at = now(); await putSub(s); return {};
+  },
+  async rejectsub({ b }) {
+    const s = await getSub(b.id);
+    if (!s) throw bad('sub', 'introuvable');
+    s.status = 'rejected'; s.note = str(b.note, 160) || null; s.reviewed_at = now(); await putSub(s); return {};
+  },
+  async delsub({ b }) {
+    const s = await getSub(b.id);
+    if (s) await delSub(s.id);
+    return {};
+  },
+  async addpython({ b, me }) {
+    const c = cleanSub({ ...b, type: 'python' }, 'python');
+    const id = crypto.randomUUID();
+    await pipe([
+      ['HSET', k('subs'), id, JSON.stringify({
+        id, type: 'python', name: c.name, description: c.description, url: null,
+        creator: OP_PSEUDO, creator_id: me.user.id, status: 'accepted', official: true, created_at: now(),
+      })],
+      ['SET', k('subcode:' + id), c.code],
+    ]);
+    return { id };
+  },
 
   async ban({ b, me }) {
     const id = str(b.id, 20).toLowerCase();
