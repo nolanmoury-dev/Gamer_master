@@ -17,9 +17,9 @@ const TXT = {
     gameNames: { snake: 'Snake', monster: 'Camion 3D' },
     creaSub: 'Programmes, pages et sites créés par la communauté.',
     noCrea: 'Aucune création publique pour le moment.',
-    by: 'par', run: '▶ Exécuter', open: 'Ouvrir ↗', close: 'Fermer',
+    by: 'par', run: '▶ Exécuter', dl: '⬇ Télécharger', open: 'Ouvrir ↗', close: 'Fermer',
     types: { python: 'Python', html: 'Page HTML', site: 'Site' },
-    warn: 'Création de joueur, exécutée dans une zone isolée du site.',
+    warn: 'Page de joueur, exécutée dans une zone isolée du site.',
     pGames: 'Mes jeux', pClicks: 'Mes clics', pBest: 'Mes meilleurs scores',
     played: 'parties', last: 'dernier jeu', noClicks: 'Aucun clic pour le moment.', noScore: 'Pas encore de score',
     clicksUnit: 'clic(s)',
@@ -33,13 +33,22 @@ const TXT = {
     seeCode: 'Voir le code', test: '▶ Tester', accept: 'Accepter', reject: 'Refuser', rejectNote: 'Raison du refus (facultatif)',
     newPy: 'Créer un programme Python', publish: 'Publier', published: 'Publié', remove: 'Retirer', official: 'Opérateur',
     loading: 'Chargement…', err: 'Erreur',
+    tabs: { crea: 'Créations', sites: 'Sites & pages', tips: 'Astuces', players: 'Joueurs', settings: 'Réglages' },
+    maint: 'Mode maintenance', maintOn: 'ACTIVÉ – le site est fermé aux joueurs', maintOff: 'désactivé', turnOn: 'Activer', turnOff: 'Désactiver',
+    lastClicks: 'Derniers clics', noClick: 'Aucun clic.', up: 'répond', down: 'ne répond pas',
+    addSite: 'Ajouter un site', addPage: 'Ajouter une page web (fichiers)', files: 'Fichiers (index.html, css, js, images…)', add: 'Ajouter',
+    avail: 'Disponible', unavail: 'Indisponible', noLinks: 'Aucun site ni page.', kindPage: 'Page', kindSite: 'Site',
+    addTip: 'Créer une astuce', tipTitle: 'Titre', tipBody: 'Astuce', tipCode: 'Code (facultatif)', tipLang: 'Langage (HTML, Python…)',
+    noTips: 'Aucune astuce.', on: 'active', off: 'désactivée',
+    players: 'Joueurs', ban: 'Bannir', unban: 'Débannir', banHours: 'Durée du bannissement en heures ?', banReason: 'Raison (facultatif)',
+    banned: 'Banni jusqu\'au', noPlayers: 'Aucun joueur.', roleOp: 'opérateur',
   },
   en: {
     games: 'Games', crea: 'Creations', profile: 'Profile', op: 'Operator',
     gameNames: { snake: 'Snake', monster: '3D Truck' },
     creaSub: 'Programs, pages and sites made by the community.',
     noCrea: 'No public creation yet.',
-    by: 'by', run: '▶ Run', open: 'Open ↗', close: 'Close',
+    by: 'by', run: '▶ Run', dl: '⬇ Download', open: 'Open ↗', close: 'Close',
     types: { python: 'Python', html: 'HTML page', site: 'Site' },
     warn: "Player creation, run in an isolated area of the site.",
     pGames: 'My games', pClicks: 'My clicks', pBest: 'My best scores',
@@ -57,7 +66,7 @@ const TXT = {
     loading: 'Loading…', err: 'Error',
   },
 };
-const t = () => TXT[me && me.lang === 'en' ? 'en' : 'fr'];
+const t = () => (me && me.lang === 'en' ? { ...TXT.fr, ...TXT.en } : TXT.fr);
 
 /* ---------- petit utilitaire DOM (tout en textContent : pas d'injection) ---------- */
 function h(tag, props, ...kids) {
@@ -184,18 +193,10 @@ async function countPending() {
 }
 
 /* ---------- exécution isolée (iframe sans accès au site ni à la session) ---------- */
-function runnerDoc(type, code) {
-  if (type === 'html') return code;
-  const safe = JSON.stringify(code).replace(/</g, '\\u003c');
-  return '<!doctype html><meta charset="utf-8"><style>body{font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;margin:12px;background:#0b1020;color:#e5e7eb}div{white-space:pre-wrap}.err{color:#fca5a5}</style>' +
-    '<div id="o">Chargement de Python…</div>' +
-    '<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"><\/script>' +
-    '<script>(async()=>{const o=document.getElementById("o");const add=(s,c)=>{const d=document.createElement("div");if(c)d.className=c;d.textContent=s;o.append(d)};' +
-    'try{const py=await loadPyodide();o.textContent="";py.setStdout({batched:s=>add(s)});py.setStderr({batched:s=>add(s,"err")});await py.runPythonAsync(' + safe + ')}catch(e){add(String(e),"err")}})()<\/script>';
-}
+function runnerDoc(type, code) { return code; } // pages HTML uniquement (Python = téléchargement)
 function showRunner(title, creator, type, code) {
   const L = t();
-  const frame = h('iframe', { title, sandbox: type === 'html' ? 'allow-scripts allow-forms allow-modals' : 'allow-scripts' });
+  const frame = h('iframe', { title, sandbox: 'allow-scripts allow-forms allow-modals' });
   frame.srcdoc = runnerDoc(type, code);
   const stop = () => { modal.hidden = true; modal.replaceChildren(); };
   modal.replaceChildren(h('div', { class: 'gm-box', role: 'dialog', 'aria-label': title },
@@ -208,12 +209,18 @@ function showRunner(title, creator, type, code) {
 }
 modal.addEventListener('click', (e) => { if (e.target === modal) { modal.hidden = true; modal.replaceChildren(); } });
 
+function downloadPy(name, code) {
+  const file = (String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'programme') + '.py';
+  const a = h('a', { href: URL.createObjectURL(new Blob([code], { type: 'text/x-python;charset=utf-8' })), download: file });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
 async function openCreation(c, btn) {
   if (c.type === 'site') { window.open(c.url, '_blank', 'noopener,noreferrer'); return; }
   if (btn) btn.disabled = true;
   try {
     const r = await api('creation', { id: c.id });
-    showRunner(c.name, c.creator, c.type, r.code);
+    if (c.type === 'python') downloadPy(c.name, r.code);
+    else showRunner(c.name, c.creator, c.type, r.code);
   } finally { if (btn) btn.disabled = false; }
 }
 
@@ -224,7 +231,7 @@ async function pageCrea() {
   panel.replaceChildren(h('div', { class: 'gm-wrap' },
     h('h2', {}, L.crea), h('p', { class: 'gm-sub' }, L.creaSub),
     creations.length ? creations.map((c) => {
-      const btn = h('button', { type: 'button', class: 'gm-btn pri' }, c.type === 'site' ? L.open : L.run);
+      const btn = h('button', { type: 'button', class: 'gm-btn pri' }, c.type === 'site' ? L.open : c.type === 'python' ? L.dl : L.run);
       btn.addEventListener('click', () => openCreation(c, btn).catch((e) => alert(e.message)));
       return h('div', { class: 'gm-card' }, h('div', { class: 'gm-row' },
         h('div', { class: 'gm-grow' },
@@ -311,14 +318,26 @@ async function pageProfile() {
     h('h3', {}, '📁 ' + L.mine), mineList));
 }
 
-/* ---------- page : Opérateur (créations) ---------- */
+/* ---------- page : Opérateur (tout l'espace opérateur) ---------- */
+let opTab = 'crea';
+const toB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('Lecture impossible : ' + f.name)); r.readAsDataURL(f); });
+async function uploadFiles(id, files) { for (const f of files) await api('putfile', { id, path: f.name, b64: await toB64(f) }); }
+const opAct = (fn) => async () => { try { await fn(); go('op'); } catch (e) { alert(e.message); } };
+const field = (label, el) => [h('label', {}, label), el];
+
 async function pageOp() {
   const L = t();
+  const tabs = h('div', { class: 'gm-tabs' }, Object.entries(L.tabs).map(([id, label]) =>
+    h('button', { type: 'button', class: 'gm-btn' + (id === opTab ? ' pri' : ''), onclick: () => { opTab = id; go('op'); } },
+      label, id === 'crea' && pending > 0 ? ' (' + pending + ')' : '')));
+  const body = await ({ crea: opCrea, sites: opSites, tips: opTips, players: opPlayers, settings: opSettings }[opTab] || opCrea)(L);
+  panel.replaceChildren(h('div', { class: 'gm-wrap' }, h('h2', {}, '🛠️ ' + L.op), tabs, body));
+}
+
+async function opCrea(L) {
   const { subs } = await api('opsubs');
   pending = subs.filter((s) => s.status === 'pending').length;
   renderNav();
-  const act = (fn) => async () => { try { await fn(); go('op'); } catch (e) { alert(e.message); } };
-
   const codeView = (s) => {
     const pre = h('pre', {}, L.loading);
     const d = h('details', {}, h('summary', {}, L.seeCode), pre);
@@ -337,21 +356,17 @@ async function pageOp() {
     s.type === 'site' ? h('div', { class: 'gm-mut' }, s.url) : codeView(s),
     h('div', { class: 'gm-row', style: 'margin-top:10px' }, actions));
   const testBtn = (s) => {
-    const b = h('button', { type: 'button', class: 'gm-btn' }, s.type === 'site' ? L.open : L.test);
+    const b = h('button', { type: 'button', class: 'gm-btn' }, s.type === 'site' ? L.open : s.type === 'python' ? L.dl : L.test);
     b.addEventListener('click', () => openCreation(s, b).catch((e) => alert(e.message)));
     return b;
   };
-
   const toCheck = subs.filter((s) => s.status === 'pending');
   const live = subs.filter((s) => s.status === 'accepted');
 
-  // créer un programme Python
   const name = h('input', { type: 'text', maxlength: 60 });
   const desc = h('input', { type: 'text', maxlength: 160 });
   const code = h('textarea', { spellcheck: 'false', placeholder: 'print("Salut Gamer Master !")' });
   const msg = h('div', { class: 'gm-msg' });
-  const test = h('button', { type: 'button', class: 'gm-btn' }, L.test);
-  test.addEventListener('click', () => { if (code.value.trim()) showRunner(name.value || 'Test', me.pseudo, 'python', code.value); });
   const pub = h('button', { type: 'button', class: 'gm-btn pri' }, L.publish);
   pub.addEventListener('click', async () => {
     pub.disabled = true; msg.className = 'gm-msg'; msg.textContent = '';
@@ -359,25 +374,137 @@ async function pageOp() {
     catch (e) { msg.className = 'gm-msg ko'; msg.textContent = e.message; pub.disabled = false; }
   });
 
-  panel.replaceChildren(h('div', { class: 'gm-wrap' },
-    h('h2', {}, '🛠️ ' + L.opTitle),
-
+  return [
     h('h3', {}, L.toCheck + (toCheck.length ? ' (' + toCheck.length + ')' : '')),
     toCheck.length ? toCheck.map((s) => card(s, [
       testBtn(s),
-      h('button', { type: 'button', class: 'gm-btn ok', onclick: act(() => api('acceptsub', { id: s.id })) }, L.accept),
-      h('button', { type: 'button', class: 'gm-btn ko', onclick: act(() => api('rejectsub', { id: s.id, note: prompt(L.rejectNote) || '' })) }, L.reject),
+      h('button', { type: 'button', class: 'gm-btn ok', onclick: opAct(() => api('acceptsub', { id: s.id })) }, L.accept),
+      h('button', { type: 'button', class: 'gm-btn ko', onclick: opAct(() => api('rejectsub', { id: s.id, note: prompt(L.rejectNote) || '' })) }, L.reject),
     ])) : h('p', { class: 'gm-empty' }, L.noPending),
-
     h('h3', {}, '🐍 ' + L.newPy),
-    h('div', { class: 'gm-card' }, h('label', {}, L.name), name, h('label', {}, L.desc), desc, h('label', {}, L.code), code,
-      h('div', { class: 'gm-row', style: 'margin-top:14px' }, test, pub), msg),
-
+    h('div', { class: 'gm-card' }, field(L.name, name), field(L.desc, desc), field(L.code, code),
+      h('div', { class: 'gm-row', style: 'margin-top:14px' }, pub), msg),
     h('h3', {}, '✨ ' + L.crea + ' (' + live.length + ')'),
     live.length ? live.map((s) => card(s, [
       testBtn(s),
-      h('button', { type: 'button', class: 'gm-btn ko', onclick: act(async () => { if (confirm(L.confirmDel)) await api('delsub', { id: s.id }); }) }, L.remove),
-    ])) : h('p', { class: 'gm-empty' }, L.noCrea)));
+      h('button', { type: 'button', class: 'gm-btn ko', onclick: opAct(async () => { if (confirm(L.confirmDel)) await api('delsub', { id: s.id }); }) }, L.remove),
+    ])) : h('p', { class: 'gm-empty' }, L.noCrea),
+  ];
+}
+
+async function opSites(L) {
+  const { links } = await api('opdata');
+  // ajouter un site
+  const sName = h('input', { type: 'text', maxlength: 60 });
+  const sDesc = h('input', { type: 'text', maxlength: 160 });
+  const sUrl = h('input', { type: 'url', placeholder: 'https://' });
+  const sMsg = h('div', { class: 'gm-msg' });
+  const sBtn = h('button', { type: 'button', class: 'gm-btn pri', onclick: async () => {
+    sMsg.className = 'gm-msg'; sMsg.textContent = '';
+    try { await api('addsite', { name: sName.value, description: sDesc.value, url: sUrl.value }); go('op'); } catch (e) { sMsg.className = 'gm-msg ko'; sMsg.textContent = e.message; }
+  } }, L.add);
+  // ajouter une page (fichiers)
+  const pName = h('input', { type: 'text', maxlength: 60 });
+  const pDesc = h('input', { type: 'text', maxlength: 160 });
+  const pFiles = h('input', { type: 'file', multiple: true });
+  const pMsg = h('div', { class: 'gm-msg' });
+  const pBtn = h('button', { type: 'button', class: 'gm-btn pri' }, L.add);
+  pBtn.addEventListener('click', async () => {
+    pBtn.disabled = true; pMsg.className = 'gm-msg'; pMsg.textContent = '';
+    try {
+      const r = await api('addpage', { name: pName.value, description: pDesc.value });
+      try { await uploadFiles(r.id, Array.from(pFiles.files || [])); } catch (e) { pMsg.className = 'gm-msg ko'; pMsg.textContent = e.message; pBtn.disabled = false; return; }
+      go('op');
+    } catch (e) { pMsg.className = 'gm-msg ko'; pMsg.textContent = e.message; pBtn.disabled = false; }
+  });
+
+  const cards = links.map((l) => {
+    const more = h('input', { type: 'file', multiple: true });
+    more.addEventListener('change', opAct(() => uploadFiles(l.id, Array.from(more.files || []))));
+    return h('div', { class: 'gm-card' },
+      h('div', { class: 'gm-row' },
+        h('div', { class: 'gm-grow' },
+          h('div', { class: 'gm-title' }, l.name, ' ', h('span', { class: 'gm-tag' }, l.kind === 'page' ? L.kindPage : L.kindSite), ' ',
+            h('span', { class: 'gm-tag ' + (l.available ? 'ok' : 'ko') }, l.available ? L.avail : L.unavail)),
+          l.description ? h('div', { class: 'gm-mut' }, l.description) : null,
+          l.kind === 'site' ? h('div', { class: 'gm-mut' }, l.url) : null),
+        h('button', { type: 'button', class: 'gm-btn', onclick: opAct(() => api('toggle', { id: l.id })) }, l.available ? L.turnOff : L.turnOn),
+        h('button', { type: 'button', class: 'gm-btn ko', onclick: opAct(async () => { if (confirm(L.confirmDel)) await api('dellink', { id: l.id }); }) }, L.del)),
+      l.kind === 'page' ? h('div', {},
+        (l.files || []).map((f) => h('div', { class: 'gm-row gm-mut', style: 'margin-top:6px' },
+          h('span', { class: 'gm-grow' }, f),
+          h('button', { type: 'button', class: 'gm-btn ko', onclick: opAct(() => api('delfile', { id: l.id, path: f })) }, '✕'))),
+        h('div', { style: 'margin-top:8px' }, more)) : null);
+  });
+  return [
+    h('h3', {}, '🔗 ' + L.addSite), h('div', { class: 'gm-card' }, field(L.name, sName), field(L.desc, sDesc), field('URL', sUrl), h('div', { style: 'margin-top:14px' }, sBtn), sMsg),
+    h('h3', {}, '📄 ' + L.addPage), h('div', { class: 'gm-card' }, field(L.name, pName), field(L.desc, pDesc), field(L.files, pFiles), h('div', { style: 'margin-top:14px' }, pBtn), pMsg),
+    h('h3', {}, L.tabs.sites + ' (' + links.length + ')'),
+    cards.length ? cards : h('p', { class: 'gm-empty' }, L.noLinks),
+  ];
+}
+
+async function opTips(L) {
+  const { tips } = await api('opdata');
+  const title = h('input', { type: 'text', maxlength: 80 });
+  const lang = h('input', { type: 'text', maxlength: 20, placeholder: 'HTML' });
+  const bodyT = h('textarea', { style: 'min-height:90px;font-family:inherit;font-size:15px', maxlength: 400 });
+  const code = h('textarea', { spellcheck: 'false', style: 'min-height:90px', maxlength: 400 });
+  const msg = h('div', { class: 'gm-msg' });
+  const btn = h('button', { type: 'button', class: 'gm-btn pri', onclick: async () => {
+    msg.className = 'gm-msg'; msg.textContent = '';
+    try { await api('addtip', { title: title.value, lang: lang.value, body: bodyT.value, code: code.value }); go('op'); } catch (e) { msg.className = 'gm-msg ko'; msg.textContent = e.message; }
+  } }, L.add);
+  return [
+    h('h3', {}, '💡 ' + L.addTip),
+    h('div', { class: 'gm-card' }, field(L.tipTitle, title), field(L.tipLang, lang), field(L.tipBody, bodyT), field(L.tipCode, code), h('div', { style: 'margin-top:14px' }, btn), msg),
+    h('h3', {}, L.tabs.tips + ' (' + tips.length + ')'),
+    tips.length ? tips.map((tp) => h('div', { class: 'gm-card' },
+      h('div', { class: 'gm-row' },
+        h('div', { class: 'gm-grow' },
+          h('div', { class: 'gm-title' }, tp.title, ' ', h('span', { class: 'gm-tag' }, tp.lang), ' ', h('span', { class: 'gm-tag ' + (tp.active ? 'ok' : 'ko') }, tp.active ? L.on : L.off)),
+          h('div', {}, tp.body)),
+        h('button', { type: 'button', class: 'gm-btn', onclick: opAct(() => api('toggletip', { id: tp.id })) }, tp.active ? L.turnOff : L.turnOn),
+        h('button', { type: 'button', class: 'gm-btn ko', onclick: opAct(async () => { if (confirm(L.confirmDel)) await api('deltip', { id: tp.id }); }) }, L.del)),
+      tp.code ? h('pre', {}, tp.code) : null)) : h('p', { class: 'gm-empty' }, L.noTips),
+  ];
+}
+
+async function opPlayers(L) {
+  const { players } = await api('opdata');
+  return [
+    h('h3', {}, '👥 ' + L.players + ' (' + players.length + ')'),
+    players.length ? players.map((p) => {
+      const isBanned = p.banned_until && new Date(p.banned_until) > new Date();
+      const isOp = p.role === 'operator';
+      return h('div', { class: 'gm-card gm-row' },
+        h('div', { class: 'gm-grow' },
+          h('div', { class: 'gm-title' }, p.pseudo, ' ', h('span', { class: 'gm-tag' }, isOp ? L.roleOp : (p.lang || '').toUpperCase()),
+            isBanned ? [' ', h('span', { class: 'gm-tag ko' }, L.banned + ' ' + fmtDate(p.banned_until))] : null),
+          h('div', { class: 'gm-mut' }, fmtDate(p.created_at) + (p.ban_reason && isBanned ? ' · ' + p.ban_reason : ''))),
+        isOp ? null : isBanned
+          ? h('button', { type: 'button', class: 'gm-btn', onclick: opAct(() => api('unban', { id: p.id })) }, L.unban)
+          : h('button', { type: 'button', class: 'gm-btn ko', onclick: opAct(async () => {
+              const hours = prompt(L.banHours, '24'); if (!hours) return;
+              await api('ban', { id: p.id, hours, reason: prompt(L.banReason) || '' });
+            }) }, L.ban));
+    }) : h('p', { class: 'gm-empty' }, L.noPlayers),
+  ];
+}
+
+async function opSettings(L) {
+  const { maint, clicks } = await api('opdata');
+  return [
+    h('h3', {}, '🚧 ' + L.maint),
+    h('div', { class: 'gm-card gm-row' },
+      h('div', { class: 'gm-grow gm-title' }, maint ? L.maintOn : L.maintOff),
+      h('button', { type: 'button', class: 'gm-btn ' + (maint ? 'ok' : 'ko'), onclick: opAct(() => api('setmaint', { on: !maint })) }, maint ? L.turnOff : L.turnOn)),
+    h('h3', {}, '🖱️ ' + L.lastClicks),
+    clicks.length ? clicks.map((c) => h('div', { class: 'gm-card gm-row' },
+      h('div', { class: 'gm-grow' }, h('span', { class: 'gm-title' }, c.pseudo), ' → ', (c.links && c.links.name) || '?'),
+      h('span', { class: 'gm-tag ' + (c.ok ? 'ok' : 'ko') }, c.ok ? L.up : L.down),
+      h('span', { class: 'gm-mut' }, fmtDate(c.created_at)))) : h('p', { class: 'gm-empty' }, L.noClick),
+  ];
 }
 
 /* ---------- démarrage ---------- */
