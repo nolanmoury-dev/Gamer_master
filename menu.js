@@ -78,7 +78,7 @@ function h(tag, props, ...kids) {
     else if (key === 'value') e.value = v;
     else e.setAttribute(key, v === true ? '' : v);
   }
-  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
   return e;
 }
 const fmtDate = (iso) => { try { return new Date(iso).toLocaleDateString(me && me.lang === 'en' ? 'en-GB' : 'fr-FR'); } catch (e) { return ''; } };
