@@ -62,3 +62,8 @@ body.gm-has-menu #app{padding-bottom:calc(var(--gm-nav) + env(safe-area-inset-bo
 #gm-modal .gm-head .gm-grow{flex:1;min-width:0}
 #gm-modal .gm-warn{padding:6px 16px;font-size:12px;color:var(--gm-mut);background:var(--gm-page)}
 #gm-modal iframe{flex:1;border:0;width:100%;background:#fff}
+
+/* ---- onglets de l'espace opérateur ---- */
+.gm-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+#gm-panel .gm-tabs button.gm-btn{padding:7px 12px;font-size:13px}
+#gm-panel input[type=file]{font-size:13px;max-width:100%}
