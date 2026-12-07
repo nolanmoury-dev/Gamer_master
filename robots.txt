@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-Sitemap: https://TON-SITE.vercel.app/sitemap.xml
+Sitemap: https://gamermaster.vercel.app/#//sitemap.xml
