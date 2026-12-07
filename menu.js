@@ -165,10 +165,12 @@ function render() {
   if (!usable) {
     nav.hidden = true; panel.hidden = true; modal.hidden = true;
     document.body.classList.remove('gm-has-menu');
+    sweepOldOp();
     return;
   }
   nav.hidden = false;
   document.body.classList.add('gm-has-menu');
+  sweepOldOp();
   if (current === 'op' && me.role !== 'operator') current = 'games';
   renderNav();
 }
@@ -506,6 +508,22 @@ async function opSettings(L) {
       h('span', { class: 'gm-mut' }, fmtDate(c.created_at)))) : h('p', { class: 'gm-empty' }, L.noClick),
   ];
 }
+
+
+/* ---------- cacher l'ancien bouton « Opérateur » du site (une fois connecté en opérateur) ---------- */
+const OLD_OP = /op[ée]rateur|operator/i;
+let hideTimer = null;
+function sweepOldOp() {
+  const on = !!(me && me.role === 'operator' && !nav.hidden);
+  if (!on) { document.querySelectorAll('[data-gm-hid]').forEach((el) => { el.style.display = ''; el.removeAttribute('data-gm-hid'); }); return; }
+  document.querySelectorAll('#app button, #app a, #app [role="button"], #app [onclick]').forEach((el) => {
+    if (el.closest('#gm-nav,#gm-panel,#gm-modal') || el.dataset.gmHid) return;
+    const txt = (el.textContent || '').trim();
+    if (txt.length > 0 && txt.length < 40 && OLD_OP.test(txt)) { el.style.display = 'none'; el.dataset.gmHid = '1'; }
+  });
+}
+const appRoot = document.getElementById('app');
+if (appRoot) new MutationObserver(() => { clearTimeout(hideTimer); hideTimer = setTimeout(sweepOldOp, 150); }).observe(appRoot, { childList: true, subtree: true });
 
 /* ---------- démarrage ---------- */
 document.body.append(nav, panel, modal);
